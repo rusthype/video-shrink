@@ -1,143 +1,147 @@
 # VideoShrink
 
-![VideoShrink interfeysi](docs/screenshot.png)
+![VideoShrink interface](docs/screenshot.png)
 
-ffmpeg asosidagi video siqish vositasi — **Tauri 2 (Rust) + HTML/CSS/JS**.
-macOS, Windows va Linux uchun. Bir necha yuz megabaytlik videolarni tez, sifatni
-nazorat qilib kichraytiradi.
+A video compression tool built on ffmpeg — **Tauri 2 (Rust) + HTML/CSS/JS**.
+For macOS, Windows and Linux. It shrinks videos of several hundred megabytes
+quickly while keeping quality under your control.
 
-## Nima qiladi
+The interface is available in Uzbek and Russian (the screenshot shows Uzbek).
 
-- **Yuklash**: drag & drop yoki fayl tanlash, bir nechta fayl navbat bilan
-- **Kesish**: timeline'da boshi/oxirini belgilash
-- **Sifat**: CRF 18–32 (qo'lda) yoki **maqsad hajm** (masalan, Telegram uchun 49 MB) — 2-pass kodlash
-- **Ruxsat**: asl / 1080p / 720p / 480p / 360p
-- **FPS**: asl / 60 / 30 / 24 / 15 / **1** (slayd-shou)
-- **Kadr**: markazdan 1:1 / 4:5 / 9:16 / 16:9; **aylantirish** 90° / 180° / 270°
-- **Ijro tezligi**: 0.5× – 4× (ovoz toni saqlanadi)
-- **Ovoz ajratish**: MP3 yoki M4A
-- **GPU kodlash**: VideoToolbox / NVENC / QSV / AMF / VAAPI — faqat CRF rejimida;
-  ishlaydigani sinov kodlashi bilan aniqlanadi
-- **Sozlamalar eslab qolinadi**, o'z presetlaringizni saqlash mumkin
-- **Kodek**: H.264 (mp4), H.265 (mp4), VP9 (webm)
-- **Ovoz**: 128k / 96k / 64k / butunlay o'chirish
-- **Presetlar**: Original sifat, Telegram, Reels, YouTube, Eng kichik
-- **Taxminiy hajm** — ishga tushirishdan oldin
-- **Progress**: foiz, tezlik, qolgan vaqt; bekor qilish
-- **Batch**: butun navbatni ketma-ket siqish
-- **Tillar**: o'zbekcha / ruscha (yuqoridagi sozlamalar tugmasi); matnlar `ui/i18n.js` da,
-  tarjima to'liqligi `npm test` bilan tekshiriladi
-- **Auto-update**: yangi versiya chiqsa, ilova o'zi yangilanadi
+## Features
+
+- **Input**: drag & drop or file picker, multiple files in a queue
+- **Trim**: mark the start and end on the timeline
+- **Quality**: CRF 18–32 (manual) or a **target size** (for example, 49 MB for Telegram) using 2-pass encoding
+- **Resolution**: original / 1080p / 720p / 480p / 360p
+- **FPS**: original / 60 / 30 / 24 / 15 / **1** (slideshow)
+- **Crop**: centered 1:1 / 4:5 / 9:16 / 16:9; **rotate** 90° / 180° / 270°
+- **Playback speed**: 0.5× – 4× (audio pitch is preserved)
+- **Audio extraction**: MP3 or M4A
+- **GPU encoding**: VideoToolbox / NVENC / QSV / AMF / VAAPI, CRF mode only;
+  a working encoder is detected with a test encode
+- **Settings are remembered**, and you can save your own presets
+- **Codecs**: H.264 (mp4), H.265 (mp4), VP9 (webm)
+- **Audio**: 192k / 128k / 96k / 64k, or removed entirely
+- **Built-in presets**: original quality, Telegram, Reels, YouTube, smallest
+- **Estimated size** before you start
+- **Progress**: percentage, speed, time remaining; cancel at any time
+- **Batch**: compress the whole queue one file after another
+- **Languages**: Uzbek / Russian (switch in the settings button at the top); strings live in
+  `ui/i18n.js`, and `npm test` checks that the translation is complete
+- **Auto-update**: when a new version is published, the app can update itself
 
 ## ffmpeg
 
-Ilova **o'zi bilan ffmpeg va ffprobe olib yuradi** — foydalanuvchi hech narsa
-o'rnatmaydi. Binarlar `src-tauri/binaries/` ga `npm run prepare:ffmpeg` orqali
-`ffmpeg-static` / `@ffprobe-installer/ffprobe` paketlaridan ko'chiriladi (har bir OS uchun
-o'z binari).
+The app **ships with its own ffmpeg and ffprobe**, so users do not need to install
+anything. `npm run prepare:ffmpeg` copies the binaries from the `ffmpeg-static` and
+`@ffprobe-installer/ffprobe` packages into `src-tauri/binaries/` (each OS gets its own
+binary).
 
-Izlash tartibi:
+Lookup order:
 
-1. `VIDEOSHRINK_FFMPEG_DIR` muhit o'zgaruvchisi (override)
-2. Ilova resurslari ichidagi `binaries/` (asosiy yo'l)
+1. The `VIDEOSHRINK_FFMPEG_DIR` environment variable (override)
+2. `binaries/` inside the application resources (the normal path)
 3. `PATH`
-4. Odatiy joylar: `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`, `C:\ffmpeg\bin`
+4. Common locations: `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`, `C:\ffmpeg\bin`
 
-## Ishga tushirish
+## Running from source
 
 ```bash
 npm install
-npm run dev        # rivojlanish rejimi (ffmpeg avtomatik tayyorlanadi)
-npm run build      # .app / .msi / .deb / .AppImage yig'ish
+npm run dev        # development mode (ffmpeg is prepared automatically)
+npm run build      # build .app / .msi / .deb / .AppImage
 ```
 
-`npm run dev` va `npm run build` oldidan `prepare:ffmpeg` avtomatik ishlaydi.
-Qo'lda: `npm run prepare:ffmpeg`.
+`prepare:ffmpeg` runs automatically before `npm run dev` and `npm run build`.
+To run it by hand: `npm run prepare:ffmpeg`.
 
-## Testlar
+## Tests
 
 ```bash
-cargo test -p ffmpeg-core
+npm test                    # translation completeness
+cargo test -p ffmpeg-core   # core
 ```
 
-Yadro CLI orqali ham ishlaydi (GUI'siz, avtomatlashtirish uchun):
+The core also works from the command line (no GUI, useful for automation):
 
 ```bash
 cargo run -p ffmpeg-core --bin vs-cli -- probe video.mp4
 cargo run -p ffmpeg-core --bin vs-cli -- run spec.json
 ```
 
-## Arxitektura
+## Architecture
 
 ```
 video-shrink/
-├── core/                  # ffmpeg bilan ishlash (Tauri'ga bog'liq emas)
+├── core/                  # ffmpeg handling (independent of Tauri)
 │   └── src/lib.rs         # probe, build_plan, run, progress
-├── src-tauri/             # Tauri qobig'i
-│   ├── src/main.rs        # komandalar + hodisalar
-│   └── binaries/          # bundle qilinadigan ffmpeg/ffprobe
-├── ui/                    # interfeys (build qadamisiz)
+├── src-tauri/             # Tauri shell
+│   ├── src/main.rs        # commands + events
+│   └── binaries/          # ffmpeg/ffprobe to be bundled
+├── ui/                    # interface (no build step)
 │   ├── index.html
 │   ├── styles.css
+│   ├── i18n.js
 │   └── app.js
-└── .github/workflows/     # 4 platforma uchun CI build
+└── .github/workflows/     # CI build for 4 platforms
 ```
 
-Nega shunday:
+Why it is laid out this way:
 
-- **`core` alohida krate** — ffmpeg logikasi GUI'siz test qilinadi va CLI'da ishlaydi
-- **UI sof HTML/CSS/JS** — build qadami yo'q, tez iteratsiya, kichik hajm
-- **Tauri** — Electron emas: tizimning o'z WebView'idan foydalanadi
+- **`core` is a separate crate**: the ffmpeg logic is tested without the GUI and works from the CLI
+- **The UI is plain HTML/CSS/JS**: no build step, fast iteration, small size
+- **Tauri, not Electron**: it uses the system's own WebView
 
-## Xotira (RAM) — nega Tauri?
+## Memory (RAM): why Tauri?
 
-| Yondashuv | Taxminiy RAM | Holat |
+| Approach | Approximate RAM | Verdict |
 |---|---|---|
-| **Tauri** (bizda) | ~120–250 MB | ✅ tanlangan |
-| Electron | ~300–500 MB | ❌ og'ir, Chromium bilan birga keladi |
-| Flutter desktop | ~150–300 MB | ❌ o'z dvigateli |
-| Qt / QML | ~100–200 MB | ⚠️ C++ murakkabligi |
-| **egui / Slint (sof Rust)** | ~50–120 MB | ⚠️ eng yengil, lekin video preview va chiroyli UI qiyin |
-| Terminal (CLI) | ~20–40 MB | ✅ eng yengil, lekin UI yo'q |
+| **Tauri** (used here) | ~120–250 MB | chosen |
+| Electron | ~300–500 MB | rejected: heavy, ships with Chromium |
+| Flutter desktop | ~150–300 MB | rejected: brings its own engine |
+| Qt / QML | ~100–200 MB | trade-off: C++ complexity |
+| **egui / Slint (pure Rust)** | ~50–120 MB | trade-off: lightest GUI, but video preview and a polished UI are hard |
+| Terminal (CLI) | ~20–40 MB | lightest, but no UI |
 
-Tauri macOS'da **WKWebView**, Windows'da **WebView2**, Linux'da **WebKitGTK**
-ishlatadi — bular tizimda allaqachon bor va umumiy xotirani bo'lishadi.
-Shuning uchun Electron'ga qaraganda 2–4× kam RAM yeydi.
+Tauri uses **WKWebView** on macOS, **WebView2** on Windows and **WebKitGTK** on Linux.
+These are already part of the system and share memory, so it needs 2–4× less RAM
+than Electron.
 
-Agar keyinchalik RAM kritik bo'lsa: UI'ni **Slint** yoki **egui** ga ko'chirish
-mumkin (Rust yadro o'zgarmaydi), lekin video preview uchun native dekodlash
-kerak bo'ladi — bu alohida loyiha hajmidagi ish.
+If RAM ever becomes critical, the UI could be moved to **Slint** or **egui** (the Rust
+core stays the same), but video preview would then need native decoding, which is a
+project of its own.
 
-Qo'shimcha tejamkorlik (allaqachon qilingan):
+Other savings already in place:
 
-- thumbnail'lar bir vaqtda ko'pi bilan 2 ta generatsiya qilinadi
-- video oldindan yuklanmaydi (`preload="metadata"`), faqat tanlanganda ochiladi
-- navbatda 100 ta fayl bo'lsa ham xotira o'smaydi (faqat matn + thumbnail)
+- at most 2 thumbnails are generated at the same time
+- video is not preloaded (`preload="metadata"`); it is opened only when selected
+- memory does not grow even with 100 files in the queue (text and thumbnails only)
 
-## Auto-update (yangilanish xizmati)
+## Auto-update
 
-`tauri-plugin-updater` ulangan:
+`tauri-plugin-updater` is wired in:
 
-1. Ilova ishga tushganda `latest.json` ni tekshiradi
-2. Yangi versiya bo'lsa — pastda "Yangi versiya — Yangilash" banneri chiqadi
-3. Yuklab olish jarayoni foizda ko'rinadi, tugagach ilova qayta ishga tushadi
-4. Imzo (minisign) bilan tekshiriladi — soxta yangilanish o'rnatilmaydi
+1. On startup the app checks `latest.json`
+2. If there is a new version, an update banner appears at the bottom
+3. Download progress is shown as a percentage, then the app restarts
+4. The download is verified with a signature (minisign), so a forged update is not installed
 
-### Kalitlar
+### Keys
 
 ```bash
 npx tauri signer generate -w .secrets/videoshrink.key
 ```
 
-- **Maxfiy kalit**: `.secrets/videoshrink.key` — git'ga tushmaydi (`.gitignore`)
-- **Ommaviy kalit**: `tauri.conf.json → plugins.updater.pubkey` da
-- Lokal build'da `scripts/build.mjs` kalitni avtomatik oladi
-- CI'da GitHub secrets orqali:
+- **Private key**: `.secrets/videoshrink.key`, never committed (`.gitignore`)
+- **Public key**: in `tauri.conf.json → plugins.updater.pubkey`
+- Local builds pick up the key automatically through `scripts/build.mjs`
+- CI reads it from GitHub secrets:
 
-| Secret | Qiymat |
+| Secret | Value |
 |---|---|
-| `TAURI_SIGNING_PRIVATE_KEY` | `.secrets/videoshrink.key` ichidagi matn |
-| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | parol (bo'sh bo'lsa ham qo'shing) |
+| `TAURI_SIGNING_PRIVATE_KEY` | the contents of `.secrets/videoshrink.key` |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | the password (add it even if empty) |
 
 ### Endpoint
 
@@ -145,69 +149,69 @@ npx tauri signer generate -w .secrets/videoshrink.key
 "endpoints": ["https://github.com/rusthype/video-shrink/releases/latest/download/latest.json"]
 ```
 
-Yangi versiya chiqarish: `tauri.conf.json` va `package.json` da versiyani oshiring,
-`git tag v0.1.1 && git push origin v0.1.1`. CI **draft** release yaratadi —
-ilovalar yangilanishni release **Publish** qilingandan keyin ko'radi.
+To release a new version, bump the version in `tauri.conf.json` and `package.json`,
+then run `git tag v0.1.1 && git push origin v0.1.1`. CI creates a **draft** release;
+apps see the update only after the release is **published**.
 
-## Cross-platform tarqatish
+## Cross-platform builds
 
-`.github/workflows/build.yml` — GitHub Actions matrix:
+`.github/workflows/build.yml` is a GitHub Actions matrix:
 
-| Runner | Natija |
+| Runner | Output |
 |---|---|
 | `macos-15-intel` | Intel Mac `.dmg` |
 | `macos-latest` | Apple Silicon `.dmg` |
-| `ubuntu-22.04` | `.deb` + `.AppImage` |
+| `ubuntu-22.04` | `.deb` + `.AppImage` + `.rpm` |
 | `windows-latest` | `.msi` + `.exe` |
 
-Har bir runner o'z platformasi uchun ffmpeg binarlarini avtomatik yuklaydi.
-Artifaktlar Actions → Artifacts bo'limida; `v*` tegi push qilinsa — Release'ga
-ham qo'shiladi.
+Each runner downloads the ffmpeg binaries for its own platform. Artifacts appear under
+Actions → Artifacts, and pushing a `v*` tag also attaches them to a release.
 
-Lokal (macOS):
+Local build (macOS):
 
 ```bash
-npm run build     # imzolash kaliti .secrets/ dan avtomatik olinadi
+npm run build     # the signing key is picked up from .secrets/
 open target/release/bundle/macos/VideoShrink.app
 ```
 
-## O'rnatish
+## Installation
 
-[Releases](https://github.com/rusthype/video-shrink/releases) sahifasidan o'z
-tizimingizga mos faylni yuklang.
+Download the file for your system from the
+[Releases](https://github.com/rusthype/video-shrink/releases) page.
 
-- **macOS**: ilova faqat ad-hoc imzolangan (notarization yo'q). Birinchi ochishda
-  bloklansa: `xattr -dr com.apple.quarantine /Applications/VideoShrink.app`
-- **Windows**: SmartScreen so'rasa — "More info → Run anyway"
-- **Linux**: `.deb` yoki `.AppImage`. GPU (VAAPI) uchun tizimda `ffmpeg` va
-  videokarta drayveri bo'lishi kerak (ichki ffmpeg'da VAAPI yo'q)
+- **macOS**: the app is only ad-hoc signed (not notarized). If it is blocked on first
+  launch: `xattr -dr com.apple.quarantine /Applications/VideoShrink.app`
+- **Windows**: if SmartScreen asks, choose "More info → Run anyway"
+- **Linux**: `.deb` or `.AppImage`. GPU encoding (VAAPI) needs a system `ffmpeg` and the
+  graphics driver (the bundled ffmpeg has no VAAPI)
 
-## Sinov holati
+## Test status
 
-- macOS (Apple Silicon): kodlash, VideoToolbox, crop/aylantirish/tezlik, MP3/M4A
-- Linux (Debian 13, Intel UHD 730): `.deb` build, VAAPI H.264/H.265, GUI'da siqish
-- Windows: faqat CI build; qo'lda hali sinalmagan
+- macOS (Apple Silicon): encoding, VideoToolbox, crop/rotate/speed, MP3/M4A
+- Linux (Debian 13, Intel UHD 730): `.deb` build, VAAPI H.264/H.265, compression in the GUI
+- Windows: CI build and tests only; not yet tried by hand
 
-## Litsenziya eslatmasi
+## License note
 
-Ilova ichida `ffmpeg` va `ffprobe` binarlari keladi (`ffmpeg-static`,
-`@ffprobe-installer`). Ular **GPL** ostida tarqatiladi — ichki foydalanish uchun muammo yo'q, lekin ommaviy tarqatsangiz,
-GPL shartlariga (manba kodi taklifi) rioya qilish kerak.
-Manba kodi: [ffmpeg.org](https://ffmpeg.org/download.html), binarlar:
+The app includes `ffmpeg` and `ffprobe` binaries (`ffmpeg-static`,
+`@ffprobe-installer`). They are distributed under the **GPL**. That is no problem for
+internal use, but if you distribute the app publicly you must follow the GPL terms
+(including offering the source code).
+Source code: [ffmpeg.org](https://ffmpeg.org/download.html). Binaries:
 [ffmpeg-static](https://github.com/eugeneware/ffmpeg-static),
 [@ffprobe-installer](https://github.com/SavageCore/node-ffprobe-installer).
 
-## Yo'l xaritasi
+## Roadmap
 
-- [x] ffmpeg'ni ilova ichiga bundle qilish (macOS/Windows/Linux)
-- [x] macOS/Windows/Linux uchun CI build
-- [x] Auto-update xizmati (Tauri updater + imzo + latest.json)
-- [ ] Windows'da qo'lda sinash
-- [x] Updater endpoint'i repo'ga ulangan
-- [x] Crop, aylantirish, tezlik
-- [ ] Video birlashtirish
-- [x] Ovoz ajratish (mp3/m4a)
-- [ ] Subtitr
-- [x] Hardware tezlashuv (macOS va Linux VAAPI sinalgan; Windows GPU hali sinalmagan)
-- [x] Sozlamalarni eslab qolish va o'z presetlari
-- [ ] Kod imzolash (Apple notarization, Windows sertifikati)
+- [x] Bundle ffmpeg into the app (macOS/Windows/Linux)
+- [x] CI builds for macOS/Windows/Linux
+- [x] Auto-update (Tauri updater + signature + latest.json)
+- [ ] Manual testing on Windows
+- [x] Updater endpoint connected to the repository
+- [x] Crop, rotate, speed
+- [ ] Joining videos
+- [x] Audio extraction (mp3/m4a)
+- [ ] Subtitles
+- [x] Hardware acceleration (tested on macOS and Linux VAAPI; Windows GPU not yet tested)
+- [x] Remembered settings and custom presets
+- [ ] Code signing (Apple notarization, Windows certificate)
