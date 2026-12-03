@@ -12,6 +12,8 @@ The interface is available in Uzbek and Russian (the screenshot shows Uzbek).
 
 - **Input**: drag & drop or file picker, multiple files in a queue
 - **Trim**: mark the start and end on the timeline
+- **Preview for any format**: files the web view cannot play (camera exports such as
+  MPEG-PS, and videos on Linux) are previewed as frames taken by ffmpeg, without sound
 - **Quality**: CRF 18–32 (manual) or a **target size** (for example, 49 MB for Telegram) using 2-pass encoding
 - **Resolution**: original / 1080p / 720p / 480p / 360p
 - **FPS**: original / 60 / 30 / 24 / 15 / **1** (slideshow)
@@ -201,7 +203,8 @@ Download the file for your system from the
 ## Test status
 
 - macOS (Apple Silicon): encoding, VideoToolbox, crop/rotate/speed, MP3/M4A
-- Linux (Debian 13, Intel UHD 730): `.deb` build, VAAPI H.264/H.265, compression in the GUI
+- Linux (Debian 13, Intel UHD 730): `.deb` build, VAAPI H.264/H.265, compression and
+  frame preview in the GUI
 - Windows: CI build and tests only; not yet tried by hand
 
 ## License note

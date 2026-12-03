@@ -257,7 +257,7 @@ function pumpThumbs() {
   while (thumbsRunning < 2 && thumbQueue.length) {
     const next = thumbQueue.shift();
     thumbsRunning += 1;
-    makeThumb(next.item.path, next.at).then((thumb) => {
+    makeThumb(next.item, next.at).then((thumb) => {
       thumbsRunning -= 1;
       if (thumb) {
         next.item.thumb = thumb;
@@ -268,9 +268,9 @@ function pumpThumbs() {
   }
 }
 
-async function makeThumb(path, seconds) {
+async function makeThumb(item, seconds) {
   try {
-    return convertFileSrc(await invoke("thumbnail", { path, at: seconds }));
+    return convertFileSrc(await invoke("thumbnail", { path: item.path, at: seconds, format: item.probe.format, large: false }));
   } catch (_) {
     return null; // rasm shart emas — bo'sh katak qoladi
   }
@@ -362,7 +362,7 @@ function renderFooter() {
 
   const out = $("outPath");
   if (item && item.output) {
-    out.textContent = item.output.split(/[\\/]/).pop();
+    out.textContent = `\u200E${item.output.split(/[\\/]/).pop()}\u200E`; // LRM: rtl kesishda raqamli nom buzilmasin
     out.title = item.output;
   } else {
     out.textContent = "—";
@@ -402,7 +402,9 @@ function estimateBytes(item) {
   }
   let fpsFactor = 1;
   if (s.fps !== "original" && p.fps > 0) {
-    fpsFactor = Math.min(1, Number(s.fps) / p.fps);
+    // Kadr kamaysa hajm unchalik kamaymaydi: har bir qolgan kadr qimmatroq bo'ladi.
+    // ponytail: 0.2 daraja dars/kamera yozuvida o'lchangan; harakatli videoda hajm kichikroq chiqadi.
+    fpsFactor = Math.pow(Math.min(1, Number(s.fps) / p.fps), 0.2);
   }
 
   const bpp = 0.065 * Math.pow(2, (23 - s.crf) / 6);
@@ -433,7 +435,7 @@ function syncSettingsUI() {
   const item = selectedItem();
   const disabled = !item || !item.probe;
 
-  $("settingsFor").textContent = item ? item.name : "—";
+  setSettingsFor(item ? item.name : "—");
   document.querySelectorAll(".settings-body .seg button").forEach((btn) => {
     btn.disabled = disabled;
   });
@@ -649,11 +651,12 @@ function updatePlayhead() {
   const item = selectedItem();
   const total = durationOf(item);
   const head = $("tlHead");
+  $("curTime").textContent = fmtTime(total ? previewTime() : 0);
   if (!total) {
     head.style.left = "0%";
     return;
   }
-  const pct = clamp((video.currentTime / total) * 100, 0, 100);
+  const pct = clamp((previewTime() / total) * 100, 0, 100);
   head.style.left = `${pct}%`;
 }
 
@@ -668,6 +671,8 @@ function setTrim(which, seconds) {
   } else {
     item.end = clamp(seconds, item.start + minGap, total);
   }
+  // kadr rejimida kesish nuqtasi darhol ko'rinadi
+  if (frames.active) seekPreview(item[which]);
   renderTimeline();
   renderFooter();
 }
@@ -690,9 +695,7 @@ function setupTimeline() {
       drag = target.dataset.handle;
     } else {
       drag = "head";
-      const t = timeAt(event.clientX);
-      video.currentTime = t;
-      updatePlayhead();
+      seekPreview(timeAt(event.clientX));
     }
     if (drag === "start" || drag === "end") {
       setTrim(drag, timeAt(event.clientX));
@@ -704,8 +707,7 @@ function setupTimeline() {
   rail.addEventListener("pointermove", (event) => {
     if (!drag) return;
     if (drag === "head") {
-      video.currentTime = timeAt(event.clientX);
-      updatePlayhead();
+      seekPreview(timeAt(event.clientX));
     } else {
       setTrim(drag, timeAt(event.clientX));
     }
@@ -731,17 +733,134 @@ function selectItem(id) {
 
   if (!item) return;
 
-  if (video.dataset.path !== item.path) {
-    video.pause();
-    video.dataset.path = item.path;
+  // Fayl o'qib bo'lingunicha preview ochilmaydi: webview'ga ruxsat shundan keyin beriladi.
+  const path = item.probe ? item.path : "";
+  if ((video.dataset.path || "") !== path) openPreview(item.probe ? item : null);
+  setSettingsFor(item.name);
+}
+
+function setSettingsFor(name) {
+  $("settingsFor").textContent = name;
+  $("settingsFor").title = name;
+}
+
+/* WebView ijro etolmaydigan formatlar (kamera eksporti MPEG-PS va h.k.; Linux'da deyarli
+   hammasi) uchun preview ffmpeg kadrlaridan yig'iladi. */
+const frames = { active: false, time: 0, playing: false, run: 0, dirty: false, job: null };
+let previewWatchdog = 0;
+
+function openPreview(item) {
+  clearTimeout(previewWatchdog);
+  frames.active = false;
+  frames.playing = false;
+  frames.run++;
+  video.pause();
+  video.removeAttribute("src");
+  video.load();
+  video.dataset.path = item ? item.path : "";
+  video.hidden = false;
+  $("framePreview").hidden = true;
+  $("framePreview").removeAttribute("src");
+  $("frameNote").hidden = true;
+  $("stageEmpty").hidden = false;
+  $("curTime").textContent = "0:00";
+  $("durTime").textContent = item ? fmtTime(durationOf(item)) : "0:00";
+  if (item && item.noPlayback) {
+    useFrames(item);
+  } else if (item) {
     video.src = convertFileSrc(item.path);
     video.load();
+    // Ba'zi formatlarda WebView xato ham bermay qotib qoladi.
+    previewWatchdog = setTimeout(() => {
+      if (video.readyState === 0) useFrames(item);
+    }, 6000);
   }
-  $("settingsFor").textContent = item.name;
+  updatePlayButton();
+}
+
+function useFrames(item) {
+  if (frames.active || !item.probe || video.dataset.path !== item.path) return;
+  clearTimeout(previewWatchdog);
+  item.noPlayback = true;
+  frames.active = true;
+  video.removeAttribute("src");
+  video.load();
+  video.hidden = true;
+  $("framePreview").hidden = false;
+  $("frameNote").hidden = false;
+  $("stageEmpty").hidden = true;
+  $("durTime").textContent = fmtTime(durationOf(item));
+  seekPreview(item.start || Math.min(1, durationOf(item) * 0.25));
+  updatePlayButton();
+}
+
+function previewTime() {
+  return frames.active ? frames.time : video.currentTime;
+}
+
+function seekPreview(seconds) {
+  if (!frames.active) {
+    video.currentTime = seconds;
+    updatePlayhead();
+    return Promise.resolve();
+  }
+  // oxirgi kadrdan keyin ffmpeg hech narsa bermaydi
+  frames.time = clamp(seconds, 0, Math.max(0, durationOf(selectedItem()) - 0.5));
+  updatePlayhead();
+  return requestFrame();
+}
+
+function requestFrame() {
+  frames.dirty = true;
+  frames.job = frames.job || drawFrames();
+  return frames.job;
+}
+
+/* Bir vaqtda bitta ffmpeg: so'rovlar to'planib qolsa, faqat oxirgi joy chiziladi. */
+async function drawFrames() {
+  // birinchi qadam doim bor (dirty), shuning uchun job'ni shu yerning o'zi bo'shatadi
+  while (frames.dirty && frames.active) {
+    frames.dirty = false;
+    const item = selectedItem();
+    const run = frames.run;
+    try {
+      const file = await invoke("thumbnail", { path: item.path, at: frames.time, format: item.probe.format, large: true });
+      if (run === frames.run) $("framePreview").src = convertFileSrc(file);
+    } catch (_) {
+      /* shu joydan kadr olinmadi — oldingisi qoladi */
+    }
+  }
+  frames.job = null;
+}
+
+async function playFrames() {
+  const run = ++frames.run;
+  const item = selectedItem();
+  const end = item.end || durationOf(item);
+  if (frames.time >= end - 0.6) await seekPreview(item.start);
+  let last = performance.now();
+  while (frames.playing && run === frames.run) {
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    const now = performance.now();
+    const next = frames.time + ((now - last) / 1000) * Number(item.settings.speed || 1);
+    last = now;
+    if (!frames.playing || run !== frames.run) break;
+    if (next >= end - 0.5) frames.playing = false;
+    frames.time = Math.min(next, Math.max(0, end - 0.5));
+    updatePlayhead();
+    await requestFrame();
+  }
+  updatePlayButton();
 }
 
 function togglePlay() {
-  if (!video.src) return;
+  if (frames.active) {
+    frames.playing = !frames.playing;
+    if (frames.playing) playFrames();
+    updatePlayButton();
+    return;
+  }
+  if (!video.getAttribute("src")) return;
   if (video.paused) {
     video.play().catch(() => {});
   } else {
@@ -750,7 +869,7 @@ function togglePlay() {
 }
 
 function updatePlayButton() {
-  const playing = !video.paused && !video.ended;
+  const playing = frames.active ? frames.playing : !video.paused && !video.ended;
   $("playBtn").innerHTML = playing
     ? '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>'
     : '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>';
@@ -1011,7 +1130,17 @@ function bindEvents() {
   $("playBtn").addEventListener("click", togglePlay);
   $("bigPlay").addEventListener("click", togglePlay);
 
+  video.addEventListener("error", () => {
+    const item = selectedItem();
+    if (item && video.error && video.getAttribute("src")) useFrames(item);
+  });
   video.addEventListener("loadeddata", () => {
+    // ovozi ochilib, tasviri ochilmagan holat
+    const item = selectedItem();
+    if (item && item.probe && !video.videoWidth) {
+      useFrames(item);
+      return;
+    }
     $("stageEmpty").hidden = true;
     updatePlayButton();
   });
@@ -1043,13 +1172,7 @@ function bindEvents() {
       if (state.selectedId === id) {
         state.selectedId = state.items.length ? state.items[0].id : null;
         if (state.selectedId) selectItem(state.selectedId);
-        else {
-          video.pause();
-          video.removeAttribute("src");
-          video.dataset.path = "";
-          video.load();
-          $("stageEmpty").hidden = false;
-        }
+        else openPreview(null);
       }
       renderAll();
       return;
@@ -1177,7 +1300,8 @@ function renderFfmpegStatus() {
     text.textContent = t("ffmpeg topilmadi");
     pill.title = tError(ffmpegError);
   } else if (ffmpegInfo) {
-    const match = /version\s+([^\s]+)/i.exec(ffmpegInfo.version || "");
+    // build qo'shimchalarisiz: "n9.1-7-g…" va "9.1-https://…" ham "9.1" bo'lib chiqadi
+    const match = /version\s+n?(\d+(?:\.\d+)+|[^\s]+)/i.exec(ffmpegInfo.version || "");
     text.textContent = match ? t("ffmpeg {version} tayyor", { version: match[1] }) : t("ffmpeg tayyor");
     pill.title = ffmpegInfo.ffmpegPath || "";
   }

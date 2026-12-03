@@ -24,6 +24,7 @@ const RU = {
   "Videoni tanlang": "Выберите видео",
   "oldindan ko'rish va kesish shu yerda": "здесь предпросмотр и обрезка",
   "Ijro etish": "Воспроизвести",
+  "Bu format ijro etilmaydi: kadrlar ko'rsatiladi (ovozsiz)": "Формат не воспроизводится: показываются кадры (без звука)",
   "Ijro (Space)": "Воспроизвести (Space)",
   "Kesish": "Обрезка",
   "(ixtiyoriy)": "(необязательно)",

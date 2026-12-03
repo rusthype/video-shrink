@@ -24,6 +24,8 @@ pub struct Probe {
     pub height: u32,
     pub fps: f64,
     pub vcodec: String,
+    /// ffprobe'dagi konteyner nomi ("mov,mp4,...", "mpeg", ...)
+    pub format: String,
     pub acodec: Option<String>,
     pub size: u64,
     pub bitrate: u64,
@@ -279,6 +281,7 @@ pub fn probe(ffprobe: &Path, input: &Path) -> Result<Probe, String> {
         height,
         fps: parse_rate(video["r_frame_rate"].as_str().unwrap_or("0")),
         vcodec: video["codec_name"].as_str().unwrap_or("noma'lum").to_string(),
+        format: root["format"]["format_name"].as_str().unwrap_or("").to_string(),
         acodec: audio
             .and_then(|a| a["codec_name"].as_str())
             .map(|s| s.to_string()),
@@ -413,16 +416,45 @@ pub fn detect_hw(ffmpegs: &[PathBuf], codec: &str) -> Option<HwEncoder> {
     None
 }
 
-/// Navbatdagi kichik rasm. WebView ichida canvas orqali olish Linux'da
-/// ishlamaydi, shuning uchun hamma platformada ffmpeg ishlatiladi.
-pub fn thumbnail(ffmpeg: &Path, input: &Path, at: f64, output: &Path) -> Result<(), String> {
-    let status = command(ffmpeg)
-        .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-ss"])
-        .arg(fmt_num(at.max(0.0)))
+/// Kamera eksporti (MPEG-PS/TS) kabi konteynerlarda ffmpeg aniq joyga o'tolmaydi:
+/// tasvir keyingi kalit kadrdan boshlanadi. Shuning uchun shuncha sekund oldinroq
+/// o'qiladi va ortiqchasi chiqishda tashlanadi.
+fn seek_preroll(format: &str, at: f64) -> f64 {
+    if format.starts_with("mpeg") {
+        at.clamp(0.0, 10.0)
+    } else {
+        0.0
+    }
+}
+
+/// Videodan bitta kadr: navbatdagi kichik rasm yoki (`large`) preview kadri.
+/// WebView hamma formatni ijro etolmaydi, shuning uchun kadrni ffmpeg oladi.
+pub fn thumbnail(
+    ffmpeg: &Path,
+    input: &Path,
+    at: f64,
+    format: &str,
+    large: bool,
+    output: &Path,
+) -> Result<(), String> {
+    let at = at.max(0.0);
+    let preroll = seek_preroll(format, at);
+    let filter = if large {
+        "scale=w='min(960,iw)':h=-2"
+    } else {
+        "scale=320:180:force_original_aspect_ratio=increase,crop=320:180"
+    };
+    let mut cmd = command(ffmpeg);
+    cmd.args(["-hide_banner", "-loglevel", "quiet", "-nostdin", "-y", "-ss"])
+        .arg(fmt_num(at - preroll))
         .args(INPUT_GUARD)
         .arg("-i")
-        .arg(input)
-        .args(["-frames:v", "1", "-vf", "scale=320:180:force_original_aspect_ratio=increase,crop=320:180"])
+        .arg(input);
+    if preroll > 0.001 {
+        cmd.arg("-ss").arg(fmt_num(preroll));
+    }
+    let status = cmd
+        .args(["-frames:v", "1", "-vf", filter])
         .arg(output)
         .stdin(Stdio::null())
         .status()
@@ -632,15 +664,23 @@ pub fn build_plan(
     if vaapi {
         base.extend(["-vaapi_device", VAAPI_DEVICE].map(String::from));
     }
-    if start > 0.001 {
+    let preroll = seek_preroll(&probe.format, start);
+    if start - preroll > 0.001 {
         base.push("-ss".into());
-        base.push(fmt_num(start));
+        base.push(fmt_num(start - preroll));
     }
     base.push("-t".into());
-    base.push(fmt_num(source_duration));
+    base.push(fmt_num(source_duration + preroll));
     base.extend(INPUT_GUARD.map(String::from));
     base.push("-i".into());
     base.push(spec.input.clone());
+    if preroll > 0.001 {
+        // chiqish tomonidagi -ss: filtrlardan keyingi (tezlik o'zgargan) vaqtda
+        base.push("-ss".into());
+        base.push(fmt_num(preroll / speed));
+        base.push("-t".into());
+        base.push(fmt_num(duration));
+    }
 
     if audio_only {
         if probe.acodec.is_none() {
@@ -1005,6 +1045,7 @@ mod tests {
             height: 1080,
             fps: 30.0,
             vcodec: "h264".into(),
+            format: "mov,mp4,m4a,3gp,3g2,mj2".into(),
             acodec: Some("aac".into()),
             size: 50_000_000,
             bitrate: 6_000_000,
@@ -1178,5 +1219,25 @@ mod tests {
         let guard = args.iter().position(|a| a == "-protocol_whitelist").unwrap();
         assert!(guard < args.iter().position(|a| a == "-i").unwrap());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn camera_stream_trim_reads_ahead_of_the_cut() {
+        let file = std::env::temp_dir().join(format!("vs-preroll-{}.mp4", std::process::id()));
+        std::fs::write(&file, b"x").unwrap();
+        let mut s = spec(file.to_str().unwrap());
+        (s.start, s.end, s.speed) = (600.0, 660.0, 2.0);
+        let times = |format: &str| {
+            let probe = Probe { duration: 1200.0, format: format.into(), ..Default::default() };
+            let args = build_plan(&s, &probe, Path::new("pass"), None).unwrap().passes.remove(0);
+            let input = args.iter().position(|a| a == "-i").unwrap();
+            let at = |range: &[String], flag: &str| {
+                range.iter().position(|a| a == flag).map(|i| range[i + 1].parse::<f64>().unwrap())
+            };
+            (at(&args[..input], "-ss"), at(&args[..input], "-t"), at(&args[input..], "-ss"), at(&args[input..], "-t"))
+        };
+        assert_eq!(times("mpeg"), (Some(590.0), Some(70.0), Some(5.0), Some(30.0)));
+        assert_eq!(times("mov,mp4,m4a,3gp,3g2,mj2"), (Some(600.0), Some(60.0), None, None));
+        std::fs::remove_file(&file).unwrap();
     }
 }

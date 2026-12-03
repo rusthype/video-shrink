@@ -21,6 +21,7 @@ use tauri_plugin_updater::UpdaterExt;
 struct AppState {
     cancel_flags: Mutex<HashMap<u64, Arc<AtomicBool>>>,
     next_id: AtomicU64,
+    frame_id: AtomicU64,
     /// Kodek -> topilgan apparat kodlovchi (sinov bir marta o'tkaziladi)
     hw: Mutex<HashMap<String, Option<ffc::HwEncoder>>>,
 }
@@ -117,13 +118,28 @@ async fn hw_info(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result<serd
     Ok(json!({ "h264": name("h264"), "h265": name("h265") }))
 }
 
-/// Navbat uchun kichik rasm yasab, fayl yo'lini qaytaradi.
+/// Navbat rasmi yoki (`large`) preview kadrini yasab, fayl yo'lini qaytaradi.
 #[tauri::command]
-async fn thumbnail(app: AppHandle, state: State<'_, Arc<AppState>>, path: String, at: f64) -> Result<String, String> {
+async fn thumbnail(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    path: String,
+    at: f64,
+    format: String,
+    large: bool,
+) -> Result<String, String> {
     let ffmpeg = require_tool(&app, "ffmpeg")?;
-    let id = state.next_id.fetch_add(1, Ordering::SeqCst) + 1;
-    let out = thumb_dir(&app)?.join(format!("{}-{id}.jpg", std::process::id()));
-    ffc::thumbnail(&ffmpeg, local_path(&path)?, at, &out)?;
+    let dir = thumb_dir(&app)?;
+    let name = |kind: &str, id: u64| dir.join(format!("{}-{kind}{id}.jpg", std::process::id()));
+    let out = if large {
+        // Preview kadrlari juda ko'p bo'ladi: faqat oxirgi bir nechtasi saqlanadi.
+        let id = state.frame_id.fetch_add(1, Ordering::SeqCst) + 4;
+        let _ = std::fs::remove_file(name("f", id - 4));
+        name("f", id)
+    } else {
+        name("t", state.next_id.fetch_add(1, Ordering::SeqCst) + 1)
+    };
+    ffc::thumbnail(&ffmpeg, local_path(&path)?, at, &format, large, &out)?;
     Ok(out.to_string_lossy().into_owned())
 }
 
