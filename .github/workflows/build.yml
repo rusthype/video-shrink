@@ -1,7 +1,8 @@
 name: build
 
-# Har bir platforma uchun alohida runner'da yig'adi va imzolaydi.
-# Natijalar: Actions → Artifacts (teg push qilinsa — draft Release + latest.json).
+# Har bir platforma alohida runner'da yig'iladi. Build bosqichlarida imzo kaliti
+# YO'Q; imzolash va draft Release faqat `release` job'ida (teg push qilinganda).
+# Action'lar commit xeshi bilan qotirilgan.
 
 on:
   workflow_dispatch:
@@ -10,7 +11,7 @@ on:
       - "v*"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -33,15 +34,10 @@ jobs:
 
     runs-on: ${{ matrix.os }}
 
-    env:
-      # Repo → Settings → Secrets and variables → Actions ga qo'shiladi:
-      #   TAURI_SIGNING_PRIVATE_KEY          — .secrets/videoshrink.key ichidagi matn
-      #   TAURI_SIGNING_PRIVATE_KEY_PASSWORD — parol (bo'sh bo'lsa ham qo'shing)
-      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Linux tizim kutubxonalari
         if: matrix.os == 'ubuntu-22.04'
@@ -54,14 +50,16 @@ jobs:
             patchelf \
             libfuse2
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 20
           cache: npm
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
 
-      - uses: swatinem/rust-cache@v2
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Bog'lanishlarni o'rnatish
         run: npm ci
@@ -71,76 +69,71 @@ jobs:
           npm test
           cargo test -p ffmpeg-core
 
+      # Updater fayllari keyin, release job'ida imzolanadi.
       - name: Ilovani yig'ish
-        run: npm run build
+        shell: bash
+        run: npm run build -- --config '{"bundle":{"createUpdaterArtifacts":false}}'
 
-      - name: Updater fragmenti (latest.json)
+      - name: macOS updater arxivi
+        if: startsWith(matrix.platform, 'darwin')
+        env:
+          COPYFILE_DISABLE: "1"
         run: >-
-          node scripts/make-latest-json.mjs
-          --platform ${{ matrix.platform }}
-          --out latest-${{ matrix.name }}.json
+          tar -czf target/release/bundle/macos/VideoShrink_${{ matrix.platform }}.app.tar.gz
+          -C target/release/bundle/macos VideoShrink.app
 
       - name: Artifaktlarni yuklash
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: video-shrink-${{ matrix.name }}
-          if-no-files-found: warn
+          if-no-files-found: error
+          # "VideoShrink*": bundler'ning oraliq fayllari (linuxdeploy, control/data.tar.gz) tushmasin.
           path: |
-            target/release/bundle/**/*.dmg
-            target/release/bundle/**/*.app
-            target/release/bundle/**/*.msi
-            target/release/bundle/**/*.exe
-            target/release/bundle/**/*.deb
-            target/release/bundle/**/*.rpm
-            target/release/bundle/**/*.AppImage
-            target/release/bundle/**/*.tar.gz
-            target/release/bundle/**/*.zip
-            target/release/bundle/**/*.sig
-            latest-${{ matrix.name }}.json
+            target/release/bundle/*/VideoShrink*.dmg
+            target/release/bundle/*/VideoShrink*.msi
+            target/release/bundle/*/VideoShrink*.exe
+            target/release/bundle/*/VideoShrink*.deb
+            target/release/bundle/*/VideoShrink*.rpm
+            target/release/bundle/*/VideoShrink*.AppImage
+            target/release/bundle/*/VideoShrink*.app.tar.gz
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-22.04
+    permissions:
+      contents: write
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 20
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: artifacts
 
       - name: Fayllarni tekislash
         run: |
           mkdir -p dist
-          # "VideoShrink*": bundler'ning oraliq fayllari (linuxdeploy, control/data.tar.gz) release'ga tushmasin.
-          find artifacts -type f -name "VideoShrink*" \( \
-            -name "*.dmg" -o -name "*.msi" -o -name "*.exe" -o \
-            -name "*.deb" -o -name "*.rpm" -o -name "*.AppImage" -o \
-            -name "*.app.tar.gz" -o -name "*.sig" \) -exec cp {} dist/ \;
+          find artifacts -type f -name "VideoShrink*" -exec cp {} dist/ \;
           ls -lh dist
 
-      - name: latest.json ni birlashtirish
-        run: |
-          python3 - <<'PY'
-          import glob, json, os
+      # Faqat imzolash CLI'si kerak: o'rnatish skriptlari ishga tushmaydi.
+      - name: Imzolash vositasi
+        run: npm ci --ignore-scripts
 
-          version = json.load(open("src-tauri/tauri.conf.json"))["version"]
-          merged = {
-              "version": version,
-              "notes": os.environ.get("RELEASE_NOTES", ""),
-              "pub_date": __import__("datetime").datetime.utcnow().isoformat() + "Z",
-              "platforms": {},
-          }
-          for path in glob.glob("artifacts/**/latest-*.json", recursive=True):
-              part = json.load(open(path))
-              merged["platforms"].update(part.get("platforms", {}))
-          json.dump(merged, open("dist/latest.json", "w"), indent=2)
-          print(json.dumps(merged, indent=2))
-          PY
+      - name: Imzolash va latest.json
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: node scripts/make-latest-json.mjs --dir dist
 
-      - uses: softprops/action-gh-release@v2
-        with:
-          draft: true
-          generate_release_notes: true
-          files: dist/*
+      - name: Draft Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --draft --generate-notes --title "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY"

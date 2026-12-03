@@ -33,17 +33,28 @@ The interface is available in Uzbek and Russian (the screenshot shows Uzbek).
 
 ## ffmpeg
 
-The app **ships with its own ffmpeg and ffprobe**, so users do not need to install
-anything. `npm run prepare:ffmpeg` copies the binaries from the `ffmpeg-static` and
-`@ffprobe-installer/ffprobe` packages into `src-tauri/binaries/` (each OS gets its own
-binary).
+The app **ships with its own ffmpeg and ffprobe** (FFmpeg 9.1), so users do not need to
+install anything. `npm run prepare:ffmpeg` downloads the build for the current OS, checks
+its SHA-256 and copies it into `src-tauri/binaries/`. URLs and checksums are pinned in
+`scripts/prepare-ffmpeg.mjs`:
+
+| Platform | Build |
+|---|---|
+| macOS (arm64, x64) | [ffmpeg.martin-riedl.de](https://ffmpeg.martin-riedl.de) |
+| Linux x64 | [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds) (GPL) |
+| Windows x64 | [gyan.dev](https://github.com/GyanD/codexffmpeg/releases) (essentials) |
+
+Only builds **without** `--enable-nonfree` may be used, otherwise they cannot be redistributed.
 
 Lookup order:
 
-1. The `VIDEOSHRINK_FFMPEG_DIR` environment variable (override)
-2. `binaries/` inside the application resources (the normal path)
+1. `binaries/` inside the application resources (the normal path)
+2. The `VIDEOSHRINK_FFMPEG_DIR` environment variable
 3. `PATH`
-4. Common locations: `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`, `C:\ffmpeg\bin`
+4. Common locations: `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`, `C:\Program Files\ffmpeg\bin`
+
+Input files are opened with a `file`-only protocol whitelist and a container whitelist, so a
+playlist disguised as a video cannot pull in other files or reach the network.
 
 ## Running from source
 
@@ -130,18 +141,20 @@ Other savings already in place:
 ### Keys
 
 ```bash
-npx tauri signer generate -w .secrets/videoshrink.key
+npx tauri signer generate -w .secrets/videoshrink.key -p "a strong password"
 ```
 
 - **Private key**: `.secrets/videoshrink.key`, never committed (`.gitignore`)
+- **Password**: `.secrets/videoshrink.key.password`, also ignored
 - **Public key**: in `tauri.conf.json → plugins.updater.pubkey`
-- Local builds pick up the key automatically through `scripts/build.mjs`
-- CI reads it from GitHub secrets:
+- Local builds pick up both automatically through `scripts/build.mjs`
+- CI reads them from GitHub secrets, and **only the release job's signing step** sees them:
+  the build jobs (which run third-party build scripts) have no key and a read-only token
 
 | Secret | Value |
 |---|---|
 | `TAURI_SIGNING_PRIVATE_KEY` | the contents of `.secrets/videoshrink.key` |
-| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | the password (add it even if empty) |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | the password |
 
 ### Endpoint
 
@@ -165,12 +178,13 @@ apps see the update only after the release is **published**.
 | `windows-latest` | `.msi` + `.exe` |
 
 Each runner downloads the ffmpeg binaries for its own platform. Artifacts appear under
-Actions → Artifacts, and pushing a `v*` tag also attaches them to a release.
+Actions → Artifacts. Pushing a `v*` tag (it must match the version in `tauri.conf.json`)
+also signs the updater files, writes `latest.json` and creates a draft release.
 
 Local build (macOS):
 
 ```bash
-npm run build     # the signing key is picked up from .secrets/
+npm run build     # the signing key and password are picked up from .secrets/
 open target/release/bundle/macos/VideoShrink.app
 ```
 
@@ -182,8 +196,7 @@ Download the file for your system from the
 - **macOS**: the app is only ad-hoc signed (not notarized). If it is blocked on first
   launch: `xattr -dr com.apple.quarantine /Applications/VideoShrink.app`
 - **Windows**: if SmartScreen asks, choose "More info → Run anyway"
-- **Linux**: `.deb` or `.AppImage`. GPU encoding (VAAPI) needs a system `ffmpeg` and the
-  graphics driver (the bundled ffmpeg has no VAAPI)
+- **Linux**: `.deb`, `.rpm` or `.AppImage`. GPU encoding (VAAPI) needs the graphics driver
 
 ## Test status
 
@@ -193,13 +206,12 @@ Download the file for your system from the
 
 ## License note
 
-The app includes `ffmpeg` and `ffprobe` binaries (`ffmpeg-static`,
-`@ffprobe-installer`). They are distributed under the **GPL**. That is no problem for
+The app includes `ffmpeg` and `ffprobe` binaries (see the table in the ffmpeg section).
+They are distributed under the **GPL v3**. That is no problem for
 internal use, but if you distribute the app publicly you must follow the GPL terms
 (including offering the source code).
-Source code: [ffmpeg.org](https://ffmpeg.org/download.html). Binaries:
-[ffmpeg-static](https://github.com/eugeneware/ffmpeg-static),
-[@ffprobe-installer](https://github.com/SavageCore/node-ffprobe-installer).
+Source code: [ffmpeg.org](https://ffmpeg.org/download.html); the build scripts and
+library versions are published by each build provider linked above.
 
 ## Roadmap
 

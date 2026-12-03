@@ -821,7 +821,11 @@ function runItem(item) {
     renderAll();
     selectItem(item.id);
 
-    if (!item.output) {
+    // Nom fayl qo'shilganda olingan: o'shandan beri band bo'lgan bo'lishi mumkin (a.mov + a.mp4).
+    const taken = state.items.some((other) => other !== item && other.status === "done"
+      && other.output.toLowerCase() === item.output.toLowerCase());
+    if (!item.output || !item.customOutput || taken) {
+      item.customOutput = false;
       try {
         item.output = await invoke("suggest_output", { path: item.path, codec: item.settings.codec });
       } catch (error) {

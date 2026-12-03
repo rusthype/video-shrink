@@ -22,12 +22,10 @@
       }
     ],
     "security": {
-      "csp": null,
+      "csp": "default-src 'self'; img-src 'self' asset: http://asset.localhost data:; media-src 'self' asset: http://asset.localhost; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost",
       "assetProtocol": {
         "enable": true,
-        "scope": [
-          "**"
-        ]
+        "scope": []
       }
     }
   },
@@ -58,7 +56,7 @@
       "endpoints": [
         "https://github.com/rusthype/video-shrink/releases/latest/download/latest.json"
       ],
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEUzRjg1QzEzMUJCQzlEQTEKUldTaG5id2JFMXo0NDY4cHVxcFVKcU1EWjQzQURxdWRPSTdNYk5jaUFQWlRHUmtSdFkxVTl2VE4K"
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEZDQzE2MjU2MjBBQTgxQTMKUldTamdhb2dWbUxCL0ozbG9RRzBHTkZrNzF0NnFFMnE4bG5RNE1FcjhWV1VXUzhpK1p2eUE3Ui8K"
     }
   }
 }

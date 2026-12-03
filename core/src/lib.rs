@@ -169,7 +169,7 @@ pub fn find_tool_in(name: &str, extra_dirs: &[PathBuf]) -> Option<PathBuf> {
     );
     #[cfg(target_os = "windows")]
     dirs.extend(
-        [r"C:\ffmpeg\bin", r"C:\Program Files\ffmpeg\bin"]
+        [r"C:\Program Files\ffmpeg\bin"]
             .iter()
             .map(PathBuf::from),
     );
@@ -212,6 +212,15 @@ fn parse_rate(value: &str) -> f64 {
     }
 }
 
+/// Kirish fayli uchun himoya: "video" niqobidagi playlist boshqa fayllarni
+/// yoki tarmoqni o'qiy olmasin. Har bir `-i` oldidan qo'yiladi.
+const INPUT_GUARD: [&str; 4] = [
+    "-protocol_whitelist",
+    "file",
+    "-format_whitelist",
+    "mov,matroska,webm,avi,flv,asf,mpeg,mpegts,mpegvideo,ogg",
+];
+
 pub fn probe(ffprobe: &Path, input: &Path) -> Result<Probe, String> {
     let output = command(ffprobe)
         .args([
@@ -222,6 +231,7 @@ pub fn probe(ffprobe: &Path, input: &Path) -> Result<Probe, String> {
             "-show_format",
             "-show_streams",
         ])
+        .args(INPUT_GUARD)
         .arg(input)
         .stdin(Stdio::null())
         .output()
@@ -409,6 +419,7 @@ pub fn thumbnail(ffmpeg: &Path, input: &Path, at: f64, output: &Path) -> Result<
     let status = command(ffmpeg)
         .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-ss"])
         .arg(fmt_num(at.max(0.0)))
+        .args(INPUT_GUARD)
         .arg("-i")
         .arg(input)
         .args(["-frames:v", "1", "-vf", "scale=320:180:force_original_aspect_ratio=increase,crop=320:180"])
@@ -421,6 +432,17 @@ pub fn thumbnail(ffmpeg: &Path, input: &Path, at: f64, output: &Path) -> Result<
     } else {
         Err("thumbnail".into())
     }
+}
+
+#[cfg(unix)]
+fn same_file(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    matches!((a.metadata(), b.metadata()), (Ok(x), Ok(y)) if x.dev() == y.dev() && x.ino() == y.ino())
+}
+
+#[cfg(not(unix))]
+fn same_file(a: &Path, b: &Path) -> bool {
+    matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y)
 }
 
 /// Windows'da har bir ffmpeg chaqiruvi konsol oynasini ochib yubormasin.
@@ -471,7 +493,7 @@ pub fn suggest_output_path(input: &Path, ext: &str) -> PathBuf {
 
     let mut candidate = parent.join(format!("{stem}-siqilgan.{ext}"));
     let mut n = 2;
-    while candidate.exists() && n < 500 {
+    while candidate.exists() {
         candidate = parent.join(format!("{stem}-siqilgan-{n}.{ext}"));
         n += 1;
     }
@@ -515,6 +537,10 @@ pub fn build_plan(
         return Err("Chiqish fayli ko'rsatilmagan".into());
     }
     let output = PathBuf::from(&spec.output);
+    // ffmpeg `-y` bilan ishlaydi: boshqacha yozilgan o'sha fayl (Big.mp4 / big.mp4) asl videoni yo'q qiladi.
+    if same_file(&input, &output) {
+        return Err("Chiqish fayli kirish fayli bilan bir xil".into());
+    }
     if let Some(parent) = output.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent)
@@ -611,6 +637,7 @@ pub fn build_plan(
     }
     base.push("-t".into());
     base.push(fmt_num(source_duration));
+    base.extend(INPUT_GUARD.map(String::from));
     base.push("-i".into());
     base.push(spec.input.clone());
 
@@ -1121,4 +1148,27 @@ mod tests {
         assert!(size.passes[1].join(" ").contains("-c:v libx264"));
     }
 
+
+    #[test]
+    fn output_pointing_at_input_is_refused() {
+        let dir = std::env::temp_dir().join(format!("vs-same-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let input = dir.join("Big.mp4");
+        std::fs::write(&input, b"x").unwrap();
+        let alias = dir.join("alias.mp4");
+        let _ = std::fs::remove_file(&alias);
+        std::fs::hard_link(&input, &alias).unwrap();
+        let mut s = spec(input.to_str().unwrap());
+        for output in [input.clone(), alias] {
+            s.output = output.to_string_lossy().into_owned();
+            let err = build_plan(&s, &Probe::default(), &dir.join("pass"), None).err().unwrap();
+            assert!(err.contains("bir xil"), "{err}");
+        }
+        s.output = dir.join("out.mp4").to_string_lossy().into_owned();
+        let plan = build_plan(&s, &Probe::default(), &dir.join("pass"), None).unwrap();
+        let args = &plan.passes[0];
+        let guard = args.iter().position(|a| a == "-protocol_whitelist").unwrap();
+        assert!(guard < args.iter().position(|a| a == "-i").unwrap());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

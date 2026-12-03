@@ -129,6 +129,8 @@ const RU_ERRORS = [
   ["Video oqimi topilmadi", "Видеопоток не найден"],
   ["Kirish fayli ko'rsatilmagan", "Не указан входной файл"],
   ["Chiqish fayli ko'rsatilmagan", "Не указан выходной файл"],
+  ["Chiqish fayli kirish fayli bilan bir xil", "Выходной файл совпадает с входным"],
+  ["Fayl yo'li to'liq bo'lishi kerak", "Нужен полный путь к файлу"],
   ["Fayl topilmadi", "Файл не найден"],
   ["Papka yaratilmadi", "Не удалось создать папку"],
   ["Bu videoda ovoz yo'q", "В этом видео нет звука"],

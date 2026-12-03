@@ -3,7 +3,7 @@
 //! VideoShrink — Tauri qobig'i.
 //!
 //! Butun ffmpeg logikasi `ffmpeg-core` krate'ida. Bu yerda faqat:
-//! - komandalar (probe / start / cancel / reveal)
+//! - komandalar (probe / start / cancel)
 //! - progress hodisalarini UI'ga uzatish
 //! - oynani ochish
 
@@ -47,6 +47,38 @@ fn require_tool(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
 // Komandalar
 // ---------------------------------------------------------------------------
 
+/// Webview'dan faqat to'liq fayl yo'li qabul qilinadi (URL yoki nisbiy yo'l emas).
+fn local_path(path: &str) -> Result<&Path, String> {
+    let p = Path::new(path);
+    if p.is_absolute() {
+        Ok(p)
+    } else {
+        Err("Fayl yo'li to'liq bo'lishi kerak".into())
+    }
+}
+
+/// Kichik rasmlar ilovaning o'z kesh papkasida (umumiy /tmp emas).
+fn thumb_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_cache_dir()
+        .map(|d| d.join("thumbs"))
+        .map_err(|e| format!("Papka yaratilmadi: {e}"))
+}
+
+/// Oldingi ishga tushirishdan qolgan rasmlarni o'chirib, papkani faqat egasiga ochiq qilib yaratadi.
+fn prepare_thumb_dir(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+    let dir = thumb_dir(app)?;
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    app.asset_protocol_scope().allow_directory(&dir, false)?;
+    Ok(())
+}
+
 /// ffmpeg va ffprobe holati (UI yuqorisidagi indikator uchun).
 #[tauri::command]
 fn ffmpeg_info(app: AppHandle) -> Result<serde_json::Value, String> {
@@ -60,14 +92,15 @@ fn ffmpeg_info(app: AppHandle) -> Result<serde_json::Value, String> {
 }
 
 /// Ishlaydigan apparat kodlovchini topadi. Ilova ichidagi ffmpeg'da u bo'lmasa
-/// (Linux static build), tizimdagi ffmpeg ham sinab ko'riladi.
+/// (Linux'da drayverga mos kelmasa), tizimdagi ffmpeg ham sinab ko'riladi.
 fn hw_encoder(app: &AppHandle, state: &AppState, codec: &str) -> Option<ffc::HwEncoder> {
     let mut cache = state.hw.lock().ok()?;
     cache
         .entry(codec.to_string())
         .or_insert_with(|| {
             let mut tools: Vec<PathBuf> = require_tool(app, "ffmpeg").into_iter().collect();
-            if let Some(system) = ffc::find_tool("ffmpeg") {
+            // Tizim ffmpeg'i faqat Linux'da kerak (ichki binarda VAAPI yo'q).
+            if let Some(system) = ffc::find_tool("ffmpeg").filter(|_| cfg!(target_os = "linux")) {
                 if !tools.contains(&system) {
                     tools.push(system);
                 }
@@ -84,14 +117,13 @@ async fn hw_info(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result<serd
     Ok(json!({ "h264": name("h264"), "h265": name("h265") }))
 }
 
-/// Navbat uchun kichik rasm yasab, vaqtinchalik fayl yo'lini qaytaradi.
-// ponytail: fayllar tizim temp papkasida qoladi (har biri ~10 KB), OS tozalaydi.
+/// Navbat uchun kichik rasm yasab, fayl yo'lini qaytaradi.
 #[tauri::command]
 async fn thumbnail(app: AppHandle, state: State<'_, Arc<AppState>>, path: String, at: f64) -> Result<String, String> {
     let ffmpeg = require_tool(&app, "ffmpeg")?;
     let id = state.next_id.fetch_add(1, Ordering::SeqCst) + 1;
-    let out = std::env::temp_dir().join(format!("vs-thumb-{}-{id}.jpg", std::process::id()));
-    ffc::thumbnail(&ffmpeg, Path::new(&path), at, &out)?;
+    let out = thumb_dir(&app)?.join(format!("{}-{id}.jpg", std::process::id()));
+    ffc::thumbnail(&ffmpeg, local_path(&path)?, at, &out)?;
     Ok(out.to_string_lossy().into_owned())
 }
 
@@ -99,7 +131,13 @@ async fn thumbnail(app: AppHandle, state: State<'_, Arc<AppState>>, path: String
 #[tauri::command]
 async fn probe_video(app: AppHandle, path: String) -> Result<ffc::Probe, String> {
     let ffprobe = require_tool(&app, "ffprobe")?;
-    ffc::probe(&ffprobe, Path::new(&path))
+    let file = local_path(&path)?;
+    let info = ffc::probe(&ffprobe, file)?;
+    // Preview uchun webview'ga faqat shu video ochiladi (butun disk emas).
+    app.asset_protocol_scope()
+        .allow_file(file)
+        .map_err(|e| format!("Faylni o'qib bo'lmadi: {e}"))?;
+    Ok(info)
 }
 
 /// Chiqish fayli uchun bo'sh nom taklif qiladi.
@@ -121,7 +159,8 @@ async fn start_job(
     let ffmpeg = require_tool(&app, "ffmpeg")?;
     let ffprobe = require_tool(&app, "ffprobe")?;
 
-    let info = ffc::probe(&ffprobe, Path::new(&spec.input))?;
+    local_path(&spec.output)?;
+    let info = ffc::probe(&ffprobe, local_path(&spec.input)?)?;
     let id = state.next_id.fetch_add(1, Ordering::SeqCst) + 1;
     let passlog = std::env::temp_dir().join(format!("vs-pass-{}-{}", std::process::id(), id));
     let hw = if spec.hw && spec.mode != "size" {
@@ -258,41 +297,6 @@ async fn install_update(app: AppHandle) -> Result<(), String> {
     app.restart();
 }
 
-/// Fayl joylashgan papkani ochadi.
-#[tauri::command]
-fn reveal(path: String) -> Result<(), String> {
-    let p = PathBuf::from(&path);
-    let target = if p.is_dir() {
-        p.clone()
-    } else {
-        p.parent().map(|x| x.to_path_buf()).unwrap_or_else(|| p.clone())
-    };
-
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("open")
-            .arg(&target)
-            .spawn()
-            .map_err(|e| e.to_string())?;
-    }
-    #[cfg(target_os = "windows")]
-    {
-        std::process::Command::new("explorer")
-            .arg(&target)
-            .spawn()
-            .map_err(|e| e.to_string())?;
-    }
-    #[cfg(target_os = "linux")]
-    {
-        std::process::Command::new("xdg-open")
-            .arg(&target)
-            .spawn()
-            .map_err(|e| e.to_string())?;
-    }
-
-    Ok(())
-}
-
 // ---------------------------------------------------------------------------
 // Kirish nuqtasi
 // ---------------------------------------------------------------------------
@@ -302,6 +306,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Arc::new(AppState::default()))
+        .setup(|app| prepare_thumb_dir(app.handle()))
         .invoke_handler(tauri::generate_handler![
             ffmpeg_info,
             hw_info,
@@ -310,7 +315,6 @@ fn main() {
             suggest_output,
             start_job,
             cancel_job,
-            reveal,
             check_update,
             install_update
         ])

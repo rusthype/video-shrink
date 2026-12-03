@@ -1,95 +1,63 @@
 #!/usr/bin/env node
 /**
- * Tauri updater uchun `latest.json` fragmentini yasaydi.
+ * CI'ning release bosqichida: updater fayllarini imzolaydi va `latest.json` yasaydi.
+ * Imzo kaliti faqat shu bosqichga beriladi — build bosqichlari (cargo build.rs,
+ * npm install skriptlari) uni ko'rmaydi.
  *
- * Har bir CI runner o'z platformasi uchun bitta fragment yozadi:
- *   node scripts/make-latest-json.mjs --platform darwin-aarch64 --out latest-darwin.json
+ *   node scripts/make-latest-json.mjs --dir dist
  *
  * Kerakli env:
- *   GITHUB_REPOSITORY  — masalan "aziz/video-shrink"
- *   GITHUB_REF_NAME    — masalan "v0.1.1"
+ *   TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+ *   GITHUB_REPOSITORY (masalan "aziz/video-shrink"), GITHUB_REF_NAME (masalan "v0.1.1")
  */
-import { readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 
-const args = process.argv.slice(2);
-const getArg = (name, fallback = null) => {
-  const i = args.indexOf(name);
-  return i >= 0 && args[i + 1] ? args[i + 1] : fallback;
+const dirFlag = process.argv.indexOf("--dir");
+const dir = path.resolve(dirFlag >= 0 ? process.argv[dirFlag + 1] : "dist");
+
+const { GITHUB_REPOSITORY: repo, GITHUB_REF_NAME: tag } = process.env;
+if (!repo || !tag || !process.env.TAURI_SIGNING_PRIVATE_KEY) {
+  console.error("GITHUB_REPOSITORY, GITHUB_REF_NAME va TAURI_SIGNING_PRIVATE_KEY kerak.");
+  process.exit(1);
+}
+
+const { version } = JSON.parse(readFileSync(path.join("src-tauri", "tauri.conf.json"), "utf8"));
+if (tag !== `v${version}`) {
+  console.error(`Teg (${tag}) tauri.conf.json versiyasiga (v${version}) mos emas.`);
+  process.exit(1);
+}
+
+const SIGNED = [".app.tar.gz", ".AppImage", "-setup.exe", ".msi", ".deb", ".rpm"];
+const cli = path.join("node_modules", "@tauri-apps", "cli", "tauri.js");
+const files = readdirSync(dir).filter((name) => SIGNED.some((suffix) => name.endsWith(suffix)));
+for (const name of files) {
+  execFileSync(process.execPath, [cli, "signer", "sign", path.join(dir, name)], { stdio: "inherit" });
+}
+
+// updater platformasi -> yuklab olinadigan fayl
+const UPDATES = {
+  "darwin-aarch64": "_darwin-aarch64.app.tar.gz",
+  "darwin-x86_64": "_darwin-x86_64.app.tar.gz",
+  "linux-x86_64": ".AppImage",
+  "windows-x86_64": "-setup.exe",
 };
 
-const platform = getArg("--platform");
-const outFile = getArg("--out", `latest-${platform || "unknown"}.json`);
-const bundleRoot = getArg("--root", path.join(process.cwd(), "target", "release", "bundle"));
-
-const repo = process.env.GITHUB_REPOSITORY || "OWNER/REPO";
-const tag = process.env.GITHUB_REF_NAME || "v0.0.0";
-const notes = process.env.RELEASE_NOTES || "";
-
-const config = JSON.parse(readFileSync(path.join(process.cwd(), "src-tauri", "tauri.conf.json"), "utf8"));
-const version = config.version;
-
-const SIGNATURE_EXT = ".sig";
-// Tauri 2 formatlari: macOS .app.tar.gz, Linux .AppImage, Windows -setup.exe / .msi
-const PREFERRED = [".app.tar.gz", ".AppImage", "-setup.exe", ".msi"];
-
-function walk(dir) {
-  const found = [];
-  for (const entry of readdirSync(dir)) {
-    const full = path.join(dir, entry);
-    if (statSync(full).isDirectory()) found.push(...walk(full));
-    else found.push(full);
+const platforms = {};
+for (const [platform, suffix] of Object.entries(UPDATES)) {
+  const name = files.find((file) => file.endsWith(suffix));
+  if (!name) {
+    console.error(`${platform} uchun fayl topilmadi (*${suffix}). Mavjud: ${files.join(", ")}`);
+    process.exit(1);
   }
-  return found;
+  platforms[platform] = {
+    signature: readFileSync(path.join(dir, `${name}.sig`), "utf8").trim(),
+    url: `https://github.com/${repo}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(name)}`,
+  };
 }
 
-if (!platform) {
-  console.error("--platform kerak (masalan darwin-aarch64)");
-  process.exit(1);
-}
-
-const files = walk(bundleRoot);
-const sigs = files.filter((f) => f.endsWith(SIGNATURE_EXT));
-if (!sigs.length) {
-  console.error("Updater imzosi (.sig) topilmadi. TAURI_SIGNING_PRIVATE_KEY o'rnatilganini tekshiring.");
-  process.exit(1);
-}
-
-const candidates = sigs.map((sigPath) => sigPath.slice(0, -SIGNATURE_EXT.length));
-let archive = null;
-for (const suffix of PREFERRED) {
-  archive = candidates.find((c) => c.endsWith(suffix));
-  if (archive) break;
-}
-if (!archive) {
-  console.error("Updater arxivi topilmadi. Mavjud:", candidates.map((c) => path.basename(c)).join(", "));
-  process.exit(1);
-}
-
-const signature = readFileSync(`${archive}${SIGNATURE_EXT}`, "utf8").trim();
-let assetName = path.basename(archive);
-// Ikkala Mac arxitekturasi ham "VideoShrink.app.tar.gz" beradi — release'da to'qnashmasin.
-if (assetName.endsWith(".app.tar.gz")) {
-  assetName = assetName.replace(/\.app\.tar\.gz$/, `_${platform}.app.tar.gz`);
-  const renamed = path.join(path.dirname(archive), assetName);
-  renameSync(archive, renamed);
-  renameSync(`${archive}${SIGNATURE_EXT}`, `${renamed}${SIGNATURE_EXT}`);
-  archive = renamed;
-}
-const url = `https://github.com/${repo}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(assetName)}`;
-
-const payload = {
-  version,
-  notes,
-  pub_date: new Date().toISOString(),
-  platforms: {
-    [platform]: { signature, url },
-  },
-};
-
-writeFileSync(outFile, JSON.stringify(payload, null, 2));
-console.log(`✓ ${outFile}`);
-console.log(`  platform: ${platform}`);
-console.log(`  asset:    ${assetName}`);
-console.log(`  version:  ${version}`);
+const manifest = { version, notes: "", pub_date: new Date().toISOString(), platforms };
+writeFileSync(path.join(dir, "latest.json"), JSON.stringify(manifest, null, 2));
+console.log(`✓ latest.json: ${Object.keys(platforms).join(", ")}`);
