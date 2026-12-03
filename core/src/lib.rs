@@ -440,6 +440,7 @@ fn same_file(a: &Path, b: &Path) -> bool {
     matches!((a.metadata(), b.metadata()), (Ok(x), Ok(y)) if x.dev() == y.dev() && x.ino() == y.ino())
 }
 
+// ponytail: Windows'da registr/yo'l farqi ushlanadi, hard link emas (std fayl indeksini bermaydi).
 #[cfg(not(unix))]
 fn same_file(a: &Path, b: &Path) -> bool {
     matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y)
@@ -1155,9 +1156,16 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let input = dir.join("Big.mp4");
         std::fs::write(&input, b"x").unwrap();
-        let alias = dir.join("alias.mp4");
-        let _ = std::fs::remove_file(&alias);
-        std::fs::hard_link(&input, &alias).unwrap();
+        // O'sha faylning boshqa nomi: Unix'da hard link, Windows'da boshqa registr.
+        #[cfg(unix)]
+        let alias = {
+            let alias = dir.join("alias.mp4");
+            let _ = std::fs::remove_file(&alias);
+            std::fs::hard_link(&input, &alias).unwrap();
+            alias
+        };
+        #[cfg(not(unix))]
+        let alias = dir.join("BIG.MP4");
         let mut s = spec(input.to_str().unwrap());
         for output in [input.clone(), alias] {
             s.output = output.to_string_lossy().into_owned();
