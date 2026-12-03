@@ -91,6 +91,7 @@ jobs:
             target/release/bundle/**/*.msi
             target/release/bundle/**/*.exe
             target/release/bundle/**/*.deb
+            target/release/bundle/**/*.rpm
             target/release/bundle/**/*.AppImage
             target/release/bundle/**/*.tar.gz
             target/release/bundle/**/*.zip
@@ -112,10 +113,11 @@ jobs:
       - name: Fayllarni tekislash
         run: |
           mkdir -p dist
-          find artifacts -type f \( \
+          # "VideoShrink*": bundler'ning oraliq fayllari (linuxdeploy, control/data.tar.gz) release'ga tushmasin.
+          find artifacts -type f -name "VideoShrink*" \( \
             -name "*.dmg" -o -name "*.msi" -o -name "*.exe" -o \
-            -name "*.deb" -o -name "*.AppImage" -o -name "*.tar.gz" -o \
-            -name "*.zip" -o -name "*.sig" \) -exec cp {} dist/ \;
+            -name "*.deb" -o -name "*.rpm" -o -name "*.AppImage" -o \
+            -name "*.app.tar.gz" -o -name "*.sig" \) -exec cp {} dist/ \;
           ls -lh dist
 
       - name: latest.json ni birlashtirish
