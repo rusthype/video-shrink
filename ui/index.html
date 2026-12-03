@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="uz">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>VideoShrink</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo" aria-hidden="true">
+          <svg viewBox="0 0 48 48" width="34" height="34">
+            <defs>
+              <linearGradient id="lg" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#5eead4"/>
+                <stop offset="0.55" stop-color="#818cf8"/>
+                <stop offset="1" stop-color="#a855f7"/>
+              </linearGradient>
+            </defs>
+            <rect x="2" y="2" width="44" height="44" rx="12" fill="url(#lg)"/>
+            <path d="M19 16.5v15l13-7.5-13-7.5z" fill="#08111c"/>
+            <path d="M34 18l3 3-3 3" stroke="#08111c" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity=".55"/>
+            <path d="M35.5 26l3-3-3-3" stroke="#08111c" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity=".55" transform="rotate(90 34 24)"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <h1>VideoShrink</h1>
+          <p>ffmpeg bilan tez va sifatli siqish</p>
+        </div>
+      </div>
+      <div class="top-right">
+        <button class="icon-btn" id="checkUpdateBtn" title="Yangilanishni tekshirish">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/>
+          </svg>
+        </button>
+        <button class="icon-btn" id="settingsBtn" title="Ilova sozlamalari" aria-label="Ilova sozlamalari">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+        </button>
+        <div class="pill" id="ffStatus">
+          <span class="dot"></span>
+          <span id="ffText">Tekshirilmoqda…</span>
+        </div>
+      </div>
+    </header>
+
+    <main class="layout">
+      <!-- NAVBAT -->
+      <section class="panel queue-panel">
+        <div class="panel-head">
+          <h2>Navbat <span class="count" id="queueCount">0</span></h2>
+          <button class="icon-btn" id="addBtn" title="Video qo'shish (⌘O)">+</button>
+        </div>
+
+        <div class="dropzone" id="dropZone">
+          <div class="dz-icon">
+            <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 16V4m0 0L7 9m5-5 5 5"/>
+              <path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>
+            </svg>
+          </div>
+          <p><strong>Videoni tashlang</strong></p>
+          <p class="muted">yoki <button class="link" id="pickBtn" type="button">fayl tanlang</button></p>
+        </div>
+
+        <ul class="queue-list" id="queueList"></ul>
+        <div class="queue-empty" id="queueEmpty">
+          <span>Navbat bo'sh</span>
+          <small>mp4, mov, mkv, webm, avi…</small>
+        </div>
+      </section>
+
+      <!-- PREVIEW -->
+      <section class="panel stage-panel">
+        <div class="stage" id="stage">
+          <video id="preview" playsinline preload="metadata"></video>
+          <div class="stage-empty" id="stageEmpty">
+            <div class="stage-illustration">
+              <div class="disc"></div>
+              <div class="disc d2"></div>
+            </div>
+            <p>Videoni tanlang</p>
+            <span class="muted">oldindan ko'rish va kesish shu yerda</span>
+          </div>
+          <button class="big-play" id="bigPlay" hidden aria-label="Ijro etish">
+            <svg viewBox="0 0 24 24" width="30" height="30" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+          </button>
+        </div>
+
+        <div class="player-row">
+          <button class="icon-btn" id="playBtn" title="Ijro (Space)">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+          </button>
+          <span class="time" id="curTime">0:00</span>
+          <span class="muted">/</span>
+          <span class="time" id="durTime">0:00</span>
+          <span class="spacer"></span>
+          <span class="meta" id="mediaMeta">—</span>
+        </div>
+
+        <div class="trim">
+          <div class="trim-head">
+            <span>Kesish <span class="muted">(ixtiyoriy)</span></span>
+            <span class="trim-range" id="trimInfo">0:00 — 0:00</span>
+          </div>
+          <div class="tl" id="timeline">
+            <div class="tl-rail" id="tlRail">
+              <div class="tl-ticks"></div>
+              <div class="tl-sel" id="tlSel"></div>
+              <div class="tl-handle" id="hStart" data-handle="start"><i></i></div>
+              <div class="tl-handle" id="hEnd" data-handle="end"><i></i></div>
+              <div class="tl-head" id="tlHead"></div>
+            </div>
+          </div>
+          <div class="trim-times">
+            <span class="t-start" id="tStart">0:00</span>
+            <span class="t-dur" id="tDur">—</span>
+            <span class="t-end" id="tEnd">0:00</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- SOZLAMALAR -->
+      <aside class="panel settings-panel">
+        <div class="panel-head">
+          <h2>Sozlamalar</h2>
+          <span class="muted small" id="settingsFor">—</span>
+        </div>
+
+        <div class="settings-body">
+          <div class="field">
+            <label>Tayyor profil</label>
+            <div class="chips" id="presets">
+              <button data-preset="original">Original sifat</button>
+              <button data-preset="telegram">Telegram</button>
+              <button data-preset="reels">Reels</button>
+              <button data-preset="youtube">YouTube</button>
+              <button data-preset="tiny">Eng kichik</button>
+            </div>
+            <div class="chips custom-presets" id="customPresets"></div>
+            <form class="preset-form" id="presetForm" hidden>
+              <input type="text" id="presetName" maxlength="30" placeholder="Preset nomi" aria-label="Preset nomi" />
+              <button type="submit" class="primary small">Saqlash</button>
+            </form>
+          </div>
+
+          <div class="field video-only">
+            <label>Rejim</label>
+            <div class="seg" id="modeSeg">
+              <button data-value="crf">Sifat (CRF)</button>
+              <button data-value="size">Maqsad hajm</button>
+            </div>
+          </div>
+
+          <div class="field" id="crfField">
+            <label>CRF <span class="val" id="crfVal">23</span></label>
+            <input type="range" id="crfRange" min="18" max="32" step="1" value="23" />
+            <div class="hint" id="crfHint">23 — muvozanatli sifat</div>
+          </div>
+
+          <div class="field" id="sizeField" hidden>
+            <label>Maqsad hajm</label>
+            <div class="number-row">
+              <input type="number" id="sizeInput" min="1" max="2000" step="1" value="50" />
+              <span class="unit">MB</span>
+            </div>
+            <div class="hint">Telegram limiti — 50 MB</div>
+          </div>
+
+          <div class="field video-only">
+            <label>Ruxsat</label>
+            <div class="seg compact" id="resSeg">
+              <button data-value="original">Asl</button>
+              <button data-value="1080">1080p</button>
+              <button data-value="720">720p</button>
+              <button data-value="480">480p</button>
+              <button data-value="360">360p</button>
+            </div>
+          </div>
+
+          <div class="field video-only">
+            <label>FPS</label>
+            <div class="seg compact" id="fpsSeg">
+              <button data-value="original">Asl</button>
+              <button data-value="60">60</button>
+              <button data-value="30">30</button>
+              <button data-value="24">24</button>
+              <button data-value="15">15</button>
+              <button data-value="1" title="1 fps — slayd-shou">1</button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label>Format / kodek</label>
+            <div class="seg compact" id="codecSeg">
+              <button data-value="h264">H.264</button>
+              <button data-value="h265">H.265</button>
+              <button data-value="vp9">VP9</button>
+              <button data-value="mp3" title="Faqat ovozni ajratib olish">MP3</button>
+              <button data-value="m4a" title="Faqat ovozni ajratib olish">M4A</button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label>Ovoz</label>
+            <div class="seg compact" id="audioSeg">
+              <button data-value="192">192k</button>
+              <button data-value="128">128k</button>
+              <button data-value="96">96k</button>
+              <button data-value="64">64k</button>
+              <button data-value="none">O'chirish</button>
+            </div>
+          </div>
+
+          <div class="field video-only">
+            <label>Kadr (markazdan kesish)</label>
+            <div class="seg compact" id="cropSeg">
+              <button data-value="original">Asl</button>
+              <button data-value="1:1">1:1</button>
+              <button data-value="4:5">4:5</button>
+              <button data-value="9:16">9:16</button>
+              <button data-value="16:9">16:9</button>
+            </div>
+          </div>
+
+          <div class="field video-only">
+            <label>Aylantirish (soat yo'nalishida)</label>
+            <div class="seg compact" id="rotateSeg">
+              <button data-value="0">0°</button>
+              <button data-value="90">90°</button>
+              <button data-value="180">180°</button>
+              <button data-value="270">270°</button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label>Ijro tezligi</label>
+            <div class="seg compact" id="speedSeg">
+              <button data-value="0.5">0.5×</button>
+              <button data-value="1">1×</button>
+              <button data-value="1.5">1.5×</button>
+              <button data-value="2">2×</button>
+              <button data-value="4">4×</button>
+            </div>
+          </div>
+
+          <div class="field video-only">
+            <label>Kodlovchi</label>
+            <div class="seg compact" id="hwSeg">
+              <button data-value="off">CPU (sifatli)</button>
+              <button data-value="on">GPU (tez)</button>
+            </div>
+            <div class="hint" id="hwHint"></div>
+          </div>
+
+          <div class="field video-only">
+            <label>Kodlash tezligi</label>
+            <div class="seg compact" id="presetSeg">
+              <button data-value="fast">Tez</button>
+              <button data-value="medium">Balans</button>
+              <button data-value="slow">Sekin</button>
+            </div>
+          </div>
+
+          <div class="field output-field">
+            <label>Natija fayli</label>
+            <div class="out-row">
+              <span class="mono" id="outPath">—</span>
+              <button class="icon-btn small" id="changeOut" title="Saqlash joyini tanlash">…</button>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </main>
+
+    <div class="update-bar" id="updateBar" hidden>
+      <div class="ub-icon">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 21h16"/></svg>
+      </div>
+      <div class="ub-main">
+        <div class="ub-title">Yangi versiya — <span id="ubVersion">—</span></div>
+        <div class="ub-sub" id="ubNotes">Yuklab olish uchun "Yangilash"ni bosing</div>
+        <div class="ub-progress" id="ubProgress" hidden><i id="ubFill"></i></div>
+      </div>
+      <button class="primary small" id="ubInstall">Yangilash</button>
+      <button class="icon-btn" id="ubClose" title="Yopish">×</button>
+    </div>
+
+    <footer class="footer">
+      <div class="footer-info">
+        <div class="est-block">
+          <span class="est-label">Taxminiy natija</span>
+          <strong class="est-value" id="estValue">—</strong>
+        </div>
+        <div class="est-sep"></div>
+        <div class="est-sub" id="estSub">video tanlanmagan</div>
+      </div>
+
+      <div class="footer-actions">
+        <button class="ghost" id="cancelBtn" hidden>Bekor qilish</button>
+        <button class="primary" id="startBtn" disabled>
+          <span id="startLabel">Siqishni boshlash</span>
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14m-6-6 6 6-6 6"/></svg>
+        </button>
+      </div>
+
+      <div class="progress-strip" id="progressStrip" hidden>
+        <div class="progress-fill" id="progressFill"></div>
+      </div>
+      <div class="progress-meta" id="progressMeta" hidden>
+        <span id="progressLabel">Siqilmoqda…</span>
+        <span id="progressSpeed"></span>
+        <span id="progressPercent">0%</span>
+      </div>
+    </footer>
+  </div>
+
+  <dialog class="modal" id="appSettings" aria-labelledby="appSettingsTitle">
+    <div class="panel-head">
+      <h2 id="appSettingsTitle">Ilova sozlamalari</h2>
+      <button class="icon-btn small" id="closeSettings" title="Yopish" aria-label="Yopish">×</button>
+    </div>
+    <div class="modal-body field">
+      <label>Til</label>
+      <div class="seg" id="langSeg">
+        <button data-value="uz" lang="uz">O'zbekcha</button>
+        <button data-value="ru" lang="ru">Русский</button>
+      </div>
+    </div>
+  </dialog>
+
+  <div class="toasts" id="toasts"></div>
+  <div class="browser-warning" id="browserWarning" hidden>
+    Bu ilova Tauri ichida ishlashi kerak. Terminalda <code>npm run dev</code> buyrug'ini ishlating.
+  </div>
+
+  <script src="i18n.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

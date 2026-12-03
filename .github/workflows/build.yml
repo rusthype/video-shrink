@@ -1,0 +1,144 @@
+name: build
+
+# Har bir platforma uchun alohida runner'da yig'adi va imzolaydi.
+# Natijalar: Actions → Artifacts (teg push qilinsa — draft Release + latest.json).
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15-intel
+            name: macos-x86_64
+            platform: darwin-x86_64
+          - os: macos-latest
+            name: macos-arm64
+            platform: darwin-aarch64
+          - os: ubuntu-22.04
+            name: linux-x86_64
+            platform: linux-x86_64
+          - os: windows-latest
+            name: windows-x86_64
+            platform: windows-x86_64
+
+    runs-on: ${{ matrix.os }}
+
+    env:
+      # Repo → Settings → Secrets and variables → Actions ga qo'shiladi:
+      #   TAURI_SIGNING_PRIVATE_KEY          — .secrets/videoshrink.key ichidagi matn
+      #   TAURI_SIGNING_PRIVATE_KEY_PASSWORD — parol (bo'sh bo'lsa ham qo'shing)
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Linux tizim kutubxonalari
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libfuse2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+
+      - name: Bog'lanishlarni o'rnatish
+        run: npm ci
+
+      - name: Testlar
+        run: |
+          npm test
+          cargo test -p ffmpeg-core
+
+      - name: Ilovani yig'ish
+        run: npm run build
+
+      - name: Updater fragmenti (latest.json)
+        run: >-
+          node scripts/make-latest-json.mjs
+          --platform ${{ matrix.platform }}
+          --out latest-${{ matrix.name }}.json
+
+      - name: Artifaktlarni yuklash
+        uses: actions/upload-artifact@v4
+        with:
+          name: video-shrink-${{ matrix.name }}
+          if-no-files-found: warn
+          path: |
+            target/release/bundle/**/*.dmg
+            target/release/bundle/**/*.app
+            target/release/bundle/**/*.msi
+            target/release/bundle/**/*.exe
+            target/release/bundle/**/*.deb
+            target/release/bundle/**/*.AppImage
+            target/release/bundle/**/*.tar.gz
+            target/release/bundle/**/*.zip
+            target/release/bundle/**/*.sig
+            latest-${{ matrix.name }}.json
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-22.04
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Fayllarni tekislash
+        run: |
+          mkdir -p dist
+          find artifacts -type f \( \
+            -name "*.dmg" -o -name "*.msi" -o -name "*.exe" -o \
+            -name "*.deb" -o -name "*.AppImage" -o -name "*.tar.gz" -o \
+            -name "*.zip" -o -name "*.sig" \) -exec cp {} dist/ \;
+          ls -lh dist
+
+      - name: latest.json ni birlashtirish
+        run: |
+          python3 - <<'PY'
+          import glob, json, os
+
+          version = json.load(open("src-tauri/tauri.conf.json"))["version"]
+          merged = {
+              "version": version,
+              "notes": os.environ.get("RELEASE_NOTES", ""),
+              "pub_date": __import__("datetime").datetime.utcnow().isoformat() + "Z",
+              "platforms": {},
+          }
+          for path in glob.glob("artifacts/**/latest-*.json", recursive=True):
+              part = json.load(open(path))
+              merged["platforms"].update(part.get("platforms", {}))
+          json.dump(merged, open("dist/latest.json", "w"), indent=2)
+          print(json.dumps(merged, indent=2))
+          PY
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          generate_release_notes: true
+          files: dist/*
