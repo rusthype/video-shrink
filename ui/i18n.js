@@ -130,6 +130,7 @@ const RU_ERRORS = [
   ["Video oqimi topilmadi", "Видеопоток не найден"],
   ["Kirish fayli ko'rsatilmagan", "Не указан входной файл"],
   ["Chiqish fayli ko'rsatilmagan", "Не указан выходной файл"],
+  ["Natija faylini saqlab bo'lmadi", "Не удалось сохранить файл результата"],
   ["Chiqish fayli kirish fayli bilan bir xil", "Выходной файл совпадает с входным"],
   ["Fayl yo'li to'liq bo'lishi kerak", "Нужен полный путь к файлу"],
   ["Fayl topilmadi", "Файл не найден"],

@@ -27,6 +27,8 @@ pub struct Probe {
     /// ffprobe'dagi konteyner nomi ("mov,mp4,...", "mpeg", ...)
     pub format: String,
     pub acodec: Option<String>,
+    pub sample_rate: u32,
+    pub channels: u32,
     pub size: u64,
     pub bitrate: u64,
 }
@@ -285,6 +287,11 @@ pub fn probe(ffprobe: &Path, input: &Path) -> Result<Probe, String> {
         acodec: audio
             .and_then(|a| a["codec_name"].as_str())
             .map(|s| s.to_string()),
+        sample_rate: audio
+            .and_then(|a| a["sample_rate"].as_str())
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0),
+        channels: audio.and_then(|a| a["channels"].as_u64()).unwrap_or(0) as u32,
         size: root["format"]["size"]
             .as_str()
             .and_then(|s| s.parse::<u64>().ok())
@@ -607,8 +614,22 @@ pub fn build_plan(
     let hw = hw.filter(|_| !audio_only && !is_vp9 && spec.mode != "size");
     let vaapi = hw.is_some_and(|n| n.ends_with("vaapi"));
 
-    // --- filtrlash: aylantirish -> kesish -> o'lcham -> tezlik -> fps ---
+    // --- filtrlash: tezlik -> fps -> aylantirish -> kesish -> o'lcham ---
+    // Vaqt filtrlari birinchi: tashlanadigan kadrlar aylantirib, kichraytirib o'tirilmaydi
+    // (25 -> 1 fps'da CPU ishi qariyb ikki baravar kam, natija bit-bit bir xil).
     let mut filters: Vec<String> = Vec::new();
+    if changed_speed {
+        filters.push(format!("setpts=PTS/{speed}"));
+    }
+    if let Some(f) = target_fps(&spec.fps) {
+        let f64_f = f as f64;
+        if probe.fps <= 0.0
+            || f64_f < probe.fps - 0.5
+            || (speed > 1.0 && f64_f <= probe.fps * speed + 0.5)
+        {
+            filters.push(format!("fps={f}"));
+        }
+    }
     let (mut w, mut h) = (probe.width, probe.height);
     match spec.rotate {
         90 => filters.push("transpose=1".into()),
@@ -630,18 +651,6 @@ pub fn build_plan(
             } else {
                 filters.push(format!("scale={target}:-2:flags=lanczos"));
             }
-        }
-    }
-    if changed_speed {
-        filters.push(format!("setpts=PTS/{speed}"));
-    }
-    if let Some(f) = target_fps(&spec.fps) {
-        let f64_f = f as f64;
-        if probe.fps <= 0.0
-            || f64_f < probe.fps - 0.5
-            || (speed > 1.0 && f64_f <= probe.fps * speed + 0.5)
-        {
-            filters.push(format!("fps={f}"));
         }
     }
     if vaapi {
@@ -867,15 +876,51 @@ fn audio_args(spec: &Spec, audio_kbps: f64) -> Vec<String> {
 // ---------------------------------------------------------------------------
 
 /// Rejani bajaradi. Har bir progress satri uchun `on_progress` chaqiriladi.
+///
+/// ffmpeg avval vaqtinchalik faylga yozadi, asl nom faqat muvaffaqiyatda beriladi:
+/// bekor qilinsa yoki xato bo'lsa chala (ochilmaydigan) fayl qolmaydi va ustiga
+/// yozilayotgan eski fayl butun turadi.
 pub fn run(
     ffmpeg: &Path,
     plan: &Plan,
     cancel: &AtomicBool,
+    on_progress: impl FnMut(Progress),
+) -> Result<(), RunError> {
+    let part = part_path(&plan.output);
+    let target = plan.output.to_string_lossy();
+    let mut passes = plan.passes.clone();
+    for args in &mut passes {
+        if let Some(last) = args.last_mut().filter(|last| **last == target) {
+            *last = part.to_string_lossy().into_owned();
+        }
+    }
+    let result = run_passes(ffmpeg, &passes, plan.duration, cancel, on_progress).and_then(|()| {
+        std::fs::rename(&part, &plan.output)
+            .map_err(|e| RunError::Failed(format!("Natija faylini saqlab bo'lmadi: {e}")))
+    });
+    if result.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    result
+}
+
+/// `video.mp4` -> `video.part-1234.mp4` (o'sha papkada, shuning uchun nomlash bir zumda).
+fn part_path(output: &Path) -> PathBuf {
+    let stem = output.file_stem().map(|s| s.to_string_lossy()).unwrap_or_default();
+    let ext = output.extension().map(|s| s.to_string_lossy()).unwrap_or_default();
+    output.with_file_name(format!("{stem}.part-{}.{ext}", std::process::id()))
+}
+
+fn run_passes(
+    ffmpeg: &Path,
+    passes: &[Vec<String>],
+    duration: f64,
+    cancel: &AtomicBool,
     mut on_progress: impl FnMut(Progress),
 ) -> Result<(), RunError> {
-    let pass_count = plan.passes.len() as u32;
+    let pass_count = passes.len() as u32;
 
-    for (index, args) in plan.passes.iter().enumerate() {
+    for (index, args) in passes.iter().enumerate() {
         if cancel.load(Ordering::SeqCst) {
             return Err(RunError::Cancelled);
         }
@@ -921,11 +966,11 @@ pub fn run(
                 }
                 if let Some(v) = line.strip_prefix("out_time_us=") {
                     if let Ok(us) = v.parse::<f64>() {
-                        emit(&mut on_progress, index, pass_count, plan.duration, us / 1_000_000.0, speed);
+                        emit(&mut on_progress, index, pass_count, duration, us / 1_000_000.0, speed);
                     }
                 } else if let Some(v) = line.strip_prefix("out_time_ms=") {
                     if let Ok(us) = v.parse::<f64>() {
-                        emit(&mut on_progress, index, pass_count, plan.duration, us / 1_000_000.0, speed);
+                        emit(&mut on_progress, index, pass_count, duration, us / 1_000_000.0, speed);
                     }
                 } else if let Some(v) = line.strip_prefix("speed=") {
                     speed = v.trim_end_matches('x').parse::<f64>().unwrap_or(0.0);
@@ -935,7 +980,7 @@ pub fn run(
                         percent: pct.min(100.0),
                         pass: (index + 1) as u32,
                         pass_count,
-                        out_time: plan.duration,
+                        out_time: duration,
                         speed,
                     });
                 }
@@ -978,7 +1023,7 @@ pub fn run(
         }
     }
 
-    if let Some(first) = plan.passes.first() {
+    if let Some(first) = passes.first() {
         cleanup(passlog_from_args(first));
     }
     Ok(())
@@ -1047,6 +1092,8 @@ mod tests {
             vcodec: "h264".into(),
             format: "mov,mp4,m4a,3gp,3g2,mj2".into(),
             acodec: Some("aac".into()),
+            sample_rate: 48_000,
+            channels: 2,
             size: 50_000_000,
             bitrate: 6_000_000,
         }
@@ -1159,7 +1206,7 @@ mod tests {
         s.speed = 2.0;
         let plan = build_plan(&s, &sample(), Path::new("/tmp/p"), None).unwrap();
         let joined = plan.passes[0].join(" ");
-        assert!(joined.contains("transpose=1,crop=1080:1080,scale=-2:720:flags=lanczos,setpts=PTS/2"));
+        assert!(joined.contains("setpts=PTS/2,transpose=1,crop=1080:1080,scale=-2:720:flags=lanczos"), "{joined}");
         assert!(joined.contains("-af atempo=2"));
         assert!(joined.find("-t 60.000").unwrap() < joined.find("-i ").unwrap());
         assert!((plan.duration - 30.0).abs() < 0.01);
@@ -1239,5 +1286,48 @@ mod tests {
         assert_eq!(times("mpeg"), (Some(590.0), Some(70.0), Some(5.0), Some(30.0)));
         assert_eq!(times("mov,mp4,m4a,3gp,3g2,mj2"), (Some(600.0), Some(60.0), None, None));
         std::fs::remove_file(&file).unwrap();
+    }
+
+    #[test]
+    fn frames_are_dropped_before_they_are_scaled() {
+        let file = std::env::temp_dir().join(format!("vs-order-{}.mp4", std::process::id()));
+        std::fs::write(&file, b"x").unwrap();
+        let mut s = spec(file.to_str().unwrap());
+        (s.fps, s.resolution, s.rotate, s.speed) = ("1".into(), "720".into(), 90, 2.0);
+        let args = build_plan(&s, &sample(), Path::new("pass"), None).unwrap().passes.remove(0);
+        let filters = &args[args.iter().position(|a| a == "-vf").unwrap() + 1];
+        assert!(filters.starts_with("setpts=PTS/2,fps=1,transpose=1,scale="), "{filters}");
+        std::fs::remove_file(&file).unwrap();
+    }
+
+    /// `sh` skripti ffmpeg o'rnida: oxirgi argumentga yozadi, keyin berilgan buyruqni bajaradi.
+    #[cfg(unix)]
+    #[test]
+    fn unfinished_output_never_replaces_or_litters() {
+        let dir = std::env::temp_dir().join(format!("vs-part-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let output = dir.join("out.mp4");
+        let attempt = |then: &str, cancel_on_progress: bool| {
+            std::fs::write(&output, "old").unwrap();
+            let script = dir.join("fake.sh");
+            std::fs::write(&script, format!("for last; do :; done\nprintf new > \"$last\"\n{then}\n")).unwrap();
+            let plan = Plan {
+                passes: vec![vec![script.display().to_string(), output.display().to_string()]],
+                duration: 10.0,
+                output: output.clone(),
+            };
+            let cancel = AtomicBool::new(false);
+            let result = run(Path::new("/bin/sh"), &plan, &cancel, |_| {
+                cancel.store(cancel_on_progress, Ordering::SeqCst);
+            });
+            let mut left: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+            left.sort();
+            assert_eq!(left, ["fake.sh", "out.mp4"], "chala fayl qoldi");
+            (result.is_ok(), std::fs::read_to_string(&output).unwrap())
+        };
+        assert_eq!(attempt("exit 1", false), (false, "old".into()));
+        assert_eq!(attempt("while :; do echo out_time_us=1000000; sleep 0.05; done", true), (false, "old".into()));
+        assert_eq!(attempt("exit 0", false), (true, "new".into()));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

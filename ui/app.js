@@ -389,7 +389,11 @@ function estimateBytes(item) {
   if (!p) return null;
   const s = item.settings;
   const dur = Math.max(0.2, outputSeconds(item));
-  const audioKbps = audioKbpsOf(s);
+  let audioKbps = audioKbpsOf(s);
+  // AAC past diskretizatsiyada so'ralgan bitrate'ni bera olmaydi (8 kHz mono: ko'pi bilan 48k)
+  if (s.codec !== "mp3" && s.codec !== "vp9" && p.sampleRate && p.channels) {
+    audioKbps = Math.min(audioKbps, (6 * p.sampleRate * p.channels) / 1000);
+  }
 
   if (isAudioOnly(s.codec)) return (audioKbps * 1000 * dur) / 8;
   if (s.mode === "size") return clamp(Number(s.targetMb) || 50, 1, 5000) * 1024 * 1024;
@@ -400,11 +404,13 @@ function estimateBytes(item) {
     const currentMin = Math.min(p.width, p.height) || target;
     scale = Math.min(1, target / currentMin);
   }
-  let fpsFactor = 1;
+  // Kadr kamaysa: CPU kodlovchida hajm sekin kamayadi, GPU'da deyarli mutanosib.
+  // ponytail: koeffitsientlar dars/kamera yozuvida o'lchangan (VideoToolbox va VAAPI);
+  // harakatli videoda hajm boshqacha chiqadi — aniq chegara kerak bo'lsa "Maqsad hajm".
+  const hw = usesHw(s);
+  let fpsFactor = hw ? 2 : 1;
   if (s.fps !== "original" && p.fps > 0) {
-    // Kadr kamaysa hajm unchalik kamaymaydi: har bir qolgan kadr qimmatroq bo'ladi.
-    // ponytail: 0.2 daraja dars/kamera yozuvida o'lchangan; harakatli videoda hajm kichikroq chiqadi.
-    fpsFactor = Math.pow(Math.min(1, Number(s.fps) / p.fps), 0.2);
+    fpsFactor *= Math.pow(Math.min(1, Number(s.fps) / p.fps), hw ? 0.75 : 0.15);
   }
 
   const bpp = 0.065 * Math.pow(2, (23 - s.crf) / 6);
@@ -932,8 +938,16 @@ async function startAll() {
   renderAll();
 }
 
+/* Preview ijrosi (ayniqsa kadr rejimida) siqishdan protsessorni tortib oladi. */
+function pausePreview() {
+  frames.playing = false;
+  video.pause();
+  updatePlayButton();
+}
+
 function runItem(item) {
   return new Promise(async (resolve) => {
+    pausePreview();
     item.status = "running";
     item.progress = 0;
     item.error = null;
