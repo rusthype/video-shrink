@@ -70,9 +70,9 @@ jobs:
           cargo test -p ffmpeg-core
 
       # Updater fayllari keyin, release job'ida imzolanadi.
+      # JSON fayldan o'qiladi: Windows shell'i buyruq qatoridagi qo'shtirnoqlarni yeydi.
       - name: Ilovani yig'ish
-        shell: bash
-        run: npm run build -- --config '{"bundle":{"createUpdaterArtifacts":false}}'
+        run: npm run build -- --config src-tauri/tauri.ci.conf.json
 
       - name: macOS updater arxivi
         if: startsWith(matrix.platform, 'darwin')
