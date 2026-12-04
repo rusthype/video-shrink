@@ -20,6 +20,8 @@ use std::sync::{Arc, Mutex};
 #[serde(rename_all = "camelCase")]
 pub struct Probe {
     pub duration: f64,
+    /// Fayldagi vaqt shkalasi noldan boshlanmasligi mumkin (kamera eksporti)
+    pub start_time: f64,
     pub width: u32,
     pub height: u32,
     pub fps: f64,
@@ -43,7 +45,7 @@ pub struct Spec {
     pub start: f64,
     /// Kesish tugashi (sekund)
     pub end: f64,
-    /// "crf" yoki "size"
+    /// "crf" | "size" | "copy" (qayta siqmasdan qirqish)
     pub mode: String,
     pub crf: f64,
     pub target_mb: f64,
@@ -69,6 +71,9 @@ pub struct Spec {
     /// GPU (apparat) kodlashni so'rash; faqat CRF rejimida
     #[serde(default)]
     pub hw: bool,
+    /// Natijani har biri shu hajmdan (MB) oshmaydigan bo'laklarga bo'lish; 0 — bo'linmaydi
+    #[serde(default)]
+    pub split_mb: f64,
     pub total_duration: f64,
 }
 
@@ -95,6 +100,7 @@ impl Default for Spec {
             rotate: 0,
             speed: 1.0,
             hw: false,
+            split_mb: 0.0,
             total_duration: 0.0,
         }
     }
@@ -279,6 +285,10 @@ pub fn probe(ffprobe: &Path, input: &Path) -> Result<Probe, String> {
 
     Ok(Probe {
         duration,
+        start_time: root["format"]["start_time"]
+            .as_str()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0.0),
         width,
         height,
         fps: parse_rate(video["r_frame_rate"].as_str().unwrap_or("0")),
@@ -342,6 +352,31 @@ pub fn default_ext(codec: &str) -> &'static str {
         "mp3" => "mp3",
         "m4a" => "m4a",
         _ => "mp4",
+    }
+}
+
+fn is_audio_only(spec: &Spec) -> bool {
+    spec.codec == "mp3" || spec.codec == "m4a"
+}
+
+/// Qayta siqmasdan ko'chirish (faqat ovoz ajratishda bu rejim yo'q).
+fn is_copy(spec: &Spec) -> bool {
+    spec.mode == "copy" && !is_audio_only(spec)
+}
+
+/// MP4 qabul qiladigan video oqimlari; qolganlari MKV'ga ko'chiriladi.
+fn copy_ext(vcodec: &str) -> &'static str {
+    match vcodec {
+        "h264" | "hevc" | "mpeg4" | "av1" | "mpeg2video" => "mp4",
+        _ => "mkv",
+    }
+}
+
+pub fn output_ext(mode: &str, codec: &str, vcodec: &str) -> &'static str {
+    if mode == "copy" && codec != "mp3" && codec != "m4a" {
+        copy_ext(vcodec)
+    } else {
+        default_ext(codec)
     }
 }
 
@@ -516,7 +551,7 @@ fn crop_size(crop: &str, width: u32, height: u32) -> Option<(u32, u32)> {
 }
 
 fn playback_speed(spec: &Spec) -> f64 {
-    if spec.speed.is_finite() && spec.speed > 0.0 {
+    if !is_copy(spec) && spec.speed.is_finite() && spec.speed > 0.0 {
         spec.speed.clamp(0.5, 4.0)
     } else {
         1.0
@@ -525,16 +560,21 @@ fn playback_speed(spec: &Spec) -> f64 {
 
 /// Kirish fayli yonida bo'sh nom topadi: `nom-siqilgan.mp4`.
 pub fn suggest_output_path(input: &Path, ext: &str) -> PathBuf {
+    suggest_named(input, "siqilgan", ext)
+}
+
+/// `nom-{suffix}.ext`, band bo'lsa `nom-{suffix}-2.ext` va hokazo.
+pub fn suggest_named(input: &Path, suffix: &str, ext: &str) -> PathBuf {
     let parent = input.parent().unwrap_or_else(|| Path::new("."));
     let stem = input
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| "video".into());
 
-    let mut candidate = parent.join(format!("{stem}-siqilgan.{ext}"));
+    let mut candidate = parent.join(format!("{stem}-{suffix}.{ext}"));
     let mut n = 2;
     while candidate.exists() {
-        candidate = parent.join(format!("{stem}-siqilgan-{n}.{ext}"));
+        candidate = parent.join(format!("{stem}-{suffix}-{n}.{ext}"));
         n += 1;
     }
     candidate
@@ -608,10 +648,11 @@ pub fn build_plan(
     let changed_speed = (speed - 1.0).abs() > 0.001;
     let duration = source_duration / speed;
 
-    let audio_only = spec.codec == "mp3" || spec.codec == "m4a";
+    let audio_only = is_audio_only(spec);
+    let copy = is_copy(spec);
     let is_vp9 = spec.codec == "vp9";
     let container = if is_vp9 { "webm" } else { "mp4" };
-    let hw = hw.filter(|_| !audio_only && !is_vp9 && spec.mode != "size");
+    let hw = hw.filter(|_| !audio_only && !is_vp9 && spec.mode == "crf");
     let vaapi = hw.is_some_and(|n| n.ends_with("vaapi"));
 
     // --- filtrlash: tezlik -> fps -> aylantirish -> kesish -> o'lcham ---
@@ -673,7 +714,8 @@ pub fn build_plan(
     if vaapi {
         base.extend(["-vaapi_device", VAAPI_DEVICE].map(String::from));
     }
-    let preroll = seek_preroll(&probe.format, start);
+    // Nusxalashda boshlanish allaqachon kalit kadrga surilgan (`snap_start`).
+    let preroll = if copy { 0.0 } else { seek_preroll(&probe.format, start) };
     if start - preroll > 0.001 {
         base.push("-ss".into());
         base.push(fmt_num(start - preroll));
@@ -710,6 +752,37 @@ pub fn build_plan(
     }
 
     base.extend(["-map", "0:v:0", "-map", "0:a:0?"].map(String::from));
+    if copy {
+        let mut args = base;
+        let ext = copy_ext(&probe.vcodec);
+        args.extend(["-c:v", "copy"].map(String::from));
+        if probe.vcodec == "hevc" && ext == "mp4" {
+            args.extend(["-tag:v", "hvc1"].map(String::from));
+        }
+        if spec.audio == "none" {
+            args.push("-an".into());
+        } else if ext == "mkv" || probe.acodec.as_deref().is_none_or(mp4_audio) {
+            args.extend(["-c:a", "copy"].map(String::from));
+        } else {
+            // kamera ovozi (PCM A-law va h.k.) MP4'ga sig'maydi
+            args.extend(audio_args(spec, spec.audio.parse().unwrap_or(128.0)));
+        }
+        if ext == "mp4" {
+            args.extend(["-movflags", "+faststart", "-f", "mp4"].map(String::from));
+        } else {
+            args.extend(["-f", "matroska"].map(String::from));
+        }
+        args.push(output.to_string_lossy().to_string());
+        return Ok(Plan {
+            passes: vec![args],
+            duration,
+            output,
+        });
+    }
+    if spec.split_mb > 0.0 {
+        // bo'laklar faqat kalit kadrdan kesiladi: ular zich bo'lsin
+        base.extend(["-force_key_frames", "expr:gte(t,n_forced*4)"].map(String::from));
+    }
     if !filters.is_empty() {
         base.push("-vf".into());
         base.push(filters.join(","));
@@ -847,6 +920,10 @@ pub fn build_plan(
         duration,
         output,
     })
+}
+
+fn mp4_audio(codec: &str) -> bool {
+    matches!(codec, "aac" | "mp3" | "ac3" | "eac3")
 }
 
 fn audio_args(spec: &Spec, audio_kbps: f64) -> Vec<String> {
@@ -1079,13 +1156,357 @@ fn cleanup(passlog: Option<PathBuf>) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Qayta siqmasdan qirqish, bo'laklash, birlashtirish
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug)]
+struct Packet {
+    /// Fayl vaqt shkalasidagi sekund
+    time: f64,
+    size: u64,
+    /// Video oqimining kalit kadri
+    key: bool,
+}
+
+fn parse_packet(line: &str) -> Option<Packet> {
+    let field = |name: &str| {
+        line.split('|')
+            .find_map(|part| part.strip_prefix(name)?.strip_prefix('='))
+    };
+    Some(Packet {
+        time: field("pts_time")?.parse().ok()?,
+        size: field("size")?.parse().ok()?,
+        key: field("codec_type") == Some("video") && field("flags")?.starts_with('K'),
+    })
+}
+
+/// Fayldagi paketlar ro'yxati (dekodlamasdan, 500 MB uchun bir soniyacha).
+fn packets(ffprobe: &Path, input: &Path) -> Result<Vec<Packet>, String> {
+    let output = command(ffprobe)
+        .args(["-v", "error", "-show_entries", "packet=codec_type,pts_time,size,flags"])
+        .args(["-of", "compact=p=0"])
+        .args(INPUT_GUARD)
+        .arg(input)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("ffprobe ishga tushmadi: {e}"))?;
+    if !output.status.success() {
+        return Err("Faylni o'qib bo'lmadi".into());
+    }
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(parse_packet)
+        .collect())
+}
+
+/// Qayta siqmasdan faqat kalit kadrdan boshlab kesish mumkin: boshlanishni
+/// so'ralgan nuqtadan oldingi kalit kadrga suradi (hech narsa yo'qolmaydi).
+pub fn snap_start(ffprobe: &Path, spec: &mut Spec, probe: &Probe) -> Result<(), String> {
+    if !is_copy(spec) || spec.start <= 0.0 {
+        return Ok(());
+    }
+    let wanted = spec.start + 0.001;
+    let snapped = packets(ffprobe, Path::new(&spec.input))?
+        .iter()
+        .filter(|p| p.key)
+        .map(|p| p.time - probe.start_time)
+        .filter(|t| *t <= wanted)
+        .fold(0.0, f64::max);
+    // pastga yaxlitlanadi: MPEG'da sal keyingi vaqt so'ralsa, butun kalit kadr oralig'i tushib qoladi
+    spec.start = (snapped * 1000.0 + 0.01).floor() / 1000.0;
+    Ok(())
+}
+
+/// Har bir bo'lak `budget` baytdan oshmaydigan kesish vaqtlari (kalit kadrlarda).
+fn cut_points(packets: &[Packet], budget: u64) -> Result<Vec<f64>, String> {
+    let origin = packets.iter().map(|p| p.time).fold(f64::INFINITY, f64::min);
+    let mut cuts = Vec::new();
+    let mut size = 0u64; // joriy bo'lak
+    let mut candidate: Option<(f64, u64)> = None; // oxirgi kalit kadr: vaqti, undan oldingi hajm
+    for (index, p) in packets.iter().enumerate() {
+        if p.key && index > 0 && size > 0 {
+            candidate = Some((p.time - origin, size));
+        }
+        size += p.size;
+        if size > budget {
+            let Some((time, before)) = candidate.take() else {
+                return Err("Bo'lak hajmi juda kichik: kalit kadrlar oralig'i unga sig'maydi".into());
+            };
+            cuts.push(time);
+            size -= before;
+            if size > budget {
+                return Err("Bo'lak hajmi juda kichik: kalit kadrlar oralig'i unga sig'maydi".into());
+            }
+        }
+    }
+    Ok(cuts)
+}
+
+/// `nom-qism-1.mp4`, `nom-qism-2.mp4`, … — birortasi band bo'lsa `nom-2-qism-N`.
+fn part_names(file: &Path, count: usize) -> Vec<PathBuf> {
+    let stem = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let ext = file.extension().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    (1..)
+        .map(|n| {
+            let base = if n == 1 { stem.clone() } else { format!("{stem}-{n}") };
+            (1..=count)
+                .map(|i| file.with_file_name(format!("{base}-qism-{i}.{ext}")))
+                .collect::<Vec<_>>()
+        })
+        .find(|names| names.iter().all(|p| !p.exists()))
+        .unwrap_or_default()
+}
+
+/// Tayyor faylni `limit_mb` dan oshmaydigan bo'laklarga qayta siqmasdan bo'ladi.
+/// Muvaffaqiyatda asl (to'liq) fayl o'chiriladi; xatoda u joyida qoladi.
+pub fn split(
+    ffmpeg: &Path,
+    ffprobe: &Path,
+    file: &Path,
+    limit_mb: f64,
+    cancel: &AtomicBool,
+) -> Result<Vec<PathBuf>, RunError> {
+    let limit = (limit_mb.max(1.0) * 1024.0 * 1024.0) as u64;
+    let size = |p: &Path| p.metadata().map(|m| m.len()).unwrap_or(0);
+    if size(file) <= limit {
+        return Ok(vec![file.to_path_buf()]);
+    }
+    let info = probe(ffprobe, file).map_err(RunError::Failed)?;
+    let list = packets(ffprobe, file).map_err(RunError::Failed)?;
+    let stem = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let ext = file.extension().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let tag = format!("{stem}.part-{}-", std::process::id());
+    let segment = |i: usize| file.with_file_name(format!("{tag}{i}.{ext}"));
+
+    let mut margin = 0.97;
+    for _ in 0..3 {
+        let cuts = cut_points(&list, (limit as f64 * margin) as u64).map_err(RunError::Failed)?;
+        let count = cuts.len() + 1;
+        // segment muxer'i nomdagi `%` ni andoza deb o'qiydi (papka nomida ham)
+        let pattern = format!("{}%d.{ext}", file.with_file_name(&tag).to_string_lossy().replace('%', "%%"));
+        let mut args: Vec<String> = ["-hide_banner", "-y", "-nostdin", "-loglevel", "error", "-nostats", "-progress", "pipe:1"]
+            .map(String::from)
+            .to_vec();
+        args.extend(INPUT_GUARD.map(String::from));
+        args.push("-i".into());
+        args.push(file.to_string_lossy().into_owned());
+        args.extend(["-map", "0", "-c", "copy"].map(String::from));
+        if info.vcodec == "hevc" && ext == "mp4" {
+            args.extend(["-tag:v", "hvc1"].map(String::from));
+        }
+        args.extend(["-f", "segment", "-reset_timestamps", "1", "-segment_time_delta", "0.05", "-segment_start_number", "1"].map(String::from));
+        args.push("-segment_times".into());
+        args.push(cuts.iter().map(|t| format!("{t:.3}")).collect::<Vec<_>>().join(","));
+        if ext == "mp4" {
+            args.extend(["-segment_format", "mp4", "-segment_format_options", "movflags=+faststart"].map(String::from));
+        }
+        args.push(pattern);
+
+        let result = run_passes(ffmpeg, &[args], info.duration, cancel, |_| {});
+        let parts: Vec<PathBuf> = (1..=count + 1).map(segment).filter(|p| p.is_file()).collect();
+        let fits = parts.len() > 1 && parts.iter().all(|p| size(p) <= limit);
+        if result.is_ok() && fits {
+            let names = part_names(file, parts.len());
+            for (from, to) in parts.iter().zip(&names) {
+                std::fs::rename(from, to)
+                    .map_err(|e| RunError::Failed(format!("Natija faylini saqlab bo'lmadi: {e}")))?;
+            }
+            let _ = std::fs::remove_file(file);
+            return Ok(names);
+        }
+        for p in &parts {
+            let _ = std::fs::remove_file(p);
+        }
+        result?;
+        margin *= 0.9;
+    }
+    Err(RunError::Failed("Bo'laklarga bo'lib bo'lmadi (to'liq fayl saqlandi)".into()))
+}
+
+/// Rejani bajaradi va so'ralgan bo'lsa natijani bo'laklaydi. Yaratilgan fayllarni qaytaradi.
+pub fn run_job(
+    ffmpeg: &Path,
+    ffprobe: &Path,
+    spec: &Spec,
+    plan: &Plan,
+    cancel: &AtomicBool,
+    on_progress: impl FnMut(Progress),
+) -> Result<Vec<PathBuf>, RunError> {
+    run(ffmpeg, plan, cancel, on_progress)?;
+    if spec.split_mb > 0.0 && !is_audio_only(spec) {
+        split(ffmpeg, ffprobe, &plan.output, spec.split_mb, cancel)
+    } else {
+        Ok(vec![plan.output.clone()])
+    }
+}
+
+/// Birlashtirishdan oldin: qayta siqmasdan ulash uchun oqimlar bir xil bo'lishi shart.
+fn join_mismatch(first: &Probe, other: &Probe, keep_audio: bool) -> Option<&'static str> {
+    if first.vcodec != other.vcodec {
+        Some("video kodeki")
+    } else if (first.width, first.height) != (other.width, other.height) {
+        Some("o'lchami")
+    } else if keep_audio
+        && (first.acodec != other.acodec
+            || first.sample_rate != other.sample_rate
+            || first.channels != other.channels)
+    {
+        Some("ovoz formati")
+    } else {
+        None
+    }
+}
+
+/// Videolarni berilgan tartibda, qayta siqmasdan bitta faylga ulaydi. Har birining
+/// kesish oralig'i hisobga olinadi. Ovoz va bo'laklash sozlamasi birinchisidan olinadi.
+pub fn join(
+    ffmpeg: &Path,
+    ffprobe: &Path,
+    specs: &[Spec],
+    output: &Path,
+    cancel: &AtomicBool,
+    mut on_progress: impl FnMut(Progress),
+) -> Result<Vec<PathBuf>, RunError> {
+    let fail = RunError::Failed;
+    if specs.len() < 2 {
+        return Err(fail("Birlashtirish uchun kamida ikkita video kerak".into()));
+    }
+    let keep_audio = specs[0].audio != "none";
+    let mut items: Vec<(Spec, Probe)> = Vec::new();
+    for spec in specs {
+        let input = Path::new(&spec.input);
+        if same_file(input, output) {
+            return Err(fail("Chiqish fayli kirish fayli bilan bir xil".into()));
+        }
+        let info = probe(ffprobe, input).map_err(fail)?;
+        if let Some((_, first)) = items.first() {
+            if let Some(what) = join_mismatch(first, &info, keep_audio) {
+                let name = input.file_name().unwrap_or_default().to_string_lossy();
+                return Err(fail(format!(
+                    "Videolar formati har xil ({what}): {name}. Avval hammasini bir xil sozlama bilan siqing."
+                )));
+            }
+        }
+        let mut spec = spec.clone();
+        spec.mode = "copy".into();
+        spec.codec = "h264".into(); // faqat ovoz rejimi emasligini bildiradi
+        spec.audio = specs[0].audio.clone();
+        spec.split_mb = 0.0;
+        items.push((spec, info));
+    }
+
+    let ext = copy_ext(&items[0].1.vcodec);
+    let hevc = items[0].1.vcodec == "hevc";
+    let stem = output.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let pieces: Vec<PathBuf> = (0..items.len())
+        .map(|i| output.with_file_name(format!("{stem}.part-{}-join{i}.{ext}", std::process::id())))
+        .collect();
+    // umumiy /tmp emas: ro'yxatni boshqa foydalanuvchi almashtira olmasin
+    let list = output.with_file_name(format!("{stem}.part-{}-join.txt", std::process::id()));
+    let lengths: Vec<f64> = items
+        .iter()
+        .map(|(s, p)| {
+            let end = if s.end > s.start { s.end.min(p.duration) } else { p.duration };
+            (end - s.start).max(0.05)
+        })
+        .collect();
+    let total: f64 = lengths.iter().sum();
+
+    let result = (|| {
+        let mut done = 0.0;
+        let mut text = String::new();
+        for (i, (spec, info)) in items.iter_mut().enumerate() {
+            spec.output = pieces[i].to_string_lossy().into_owned();
+            snap_start(ffprobe, spec, info).map_err(RunError::Failed)?;
+            let plan = build_plan(spec, info, Path::new(""), None).map_err(RunError::Failed)?;
+            run(ffmpeg, &plan, cancel, |p| {
+                // qirqish — 0..80%, ulash — 80..100%
+                on_progress(Progress {
+                    percent: (done + lengths[i] * p.percent / 100.0) / total * 80.0,
+                    pass: 1,
+                    pass_count: 1,
+                    out_time: done + p.out_time,
+                    speed: 0.0,
+                })
+            })?;
+            done += lengths[i];
+            let path = &spec.output;
+            if path.contains(['\n', '\r']) {
+                return Err(RunError::Failed("Fayl nomida yangi qator belgisi bor".into()));
+            }
+            text.push_str(&format!("file '{}'\n", path.replace('\'', r"'\''")));
+        }
+        std::fs::write(&list, text)
+            .map_err(|e| RunError::Failed(format!("Natija faylini saqlab bo'lmadi: {e}")))?;
+
+        let mut args: Vec<String> = [
+            "-hide_banner", "-y", "-nostdin", "-loglevel", "error", "-nostats", "-progress", "pipe:1",
+            "-protocol_whitelist", "file", "-format_whitelist", "concat,mov,matroska",
+            "-f", "concat", "-safe", "0", "-i",
+        ]
+        .map(String::from)
+        .to_vec();
+        args.push(list.to_string_lossy().into_owned());
+        args.extend(["-map", "0", "-c", "copy"].map(String::from));
+        if ext == "mp4" {
+            if hevc {
+                args.extend(["-tag:v", "hvc1"].map(String::from));
+            }
+            args.extend(["-movflags", "+faststart", "-f", "mp4"].map(String::from));
+        } else {
+            args.extend(["-f", "matroska"].map(String::from));
+        }
+        args.push(output.to_string_lossy().into_owned());
+        let plan = Plan { passes: vec![args], duration: total, output: output.to_path_buf() };
+        run(ffmpeg, &plan, cancel, |p| {
+            on_progress(Progress { percent: 80.0 + p.percent * 0.2, speed: 0.0, ..p })
+        })
+    })();
+
+    for piece in &pieces {
+        let _ = std::fs::remove_file(piece);
+    }
+    let _ = std::fs::remove_file(&list);
+    result?;
+
+    if specs[0].split_mb > 0.0 {
+        split(ffmpeg, ffprobe, output, specs[0].split_mb, cancel)
+    } else {
+        Ok(vec![output.to_path_buf()])
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn cut_points_stay_on_keyframes_and_under_budget() {
+        // har soniyada kalit kadr (400 bayt) va oddiy kadr (100), vaqt shkalasi 50 dan boshlanadi
+        let list: Vec<Packet> = (0..20)
+            .map(|i| {
+                let key = i % 2 == 0;
+                Packet { time: 50.0 + i as f64 * 0.5, size: if key { 400 } else { 100 }, key }
+            })
+            .collect();
+        assert_eq!(cut_points(&list, 1100).unwrap(), vec![2.0, 4.0, 6.0, 8.0]);
+        assert!(cut_points(&list, 100_000).unwrap().is_empty());
+        assert!(cut_points(&list, 450).is_err());
+    }
+
+    #[test]
+    fn packet_lines_are_read_by_field_name() {
+        let p = parse_packet("codec_type=video|pts_time=2.500000|size=900|flags=K__").unwrap();
+        assert!(p.key && p.size == 900 && p.time == 2.5);
+        assert!(!parse_packet("codec_type=audio|pts_time=1.0|size=3|flags=K__").unwrap().key);
+        assert!(parse_packet("codec_type=video|pts_time=N/A|size=3|flags=K__").is_none());
+    }
+
     fn sample() -> Probe {
         Probe {
             duration: 60.0,
+            start_time: 0.0,
             width: 1920,
             height: 1080,
             fps: 30.0,

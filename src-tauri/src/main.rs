@@ -158,51 +158,40 @@ async fn probe_video(app: AppHandle, path: String) -> Result<ffc::Probe, String>
 
 /// Chiqish fayli uchun bo'sh nom taklif qiladi.
 #[tauri::command]
-fn suggest_output(path: String, codec: String) -> Result<String, String> {
-    let ext = ffc::default_ext(&codec);
-    Ok(ffc::suggest_output_path(Path::new(&path), ext)
+fn suggest_output(path: String, codec: String, mode: String, vcodec: String, joined: bool) -> String {
+    let ext = ffc::output_ext(&mode, &codec, &vcodec);
+    let suffix = if joined {
+        "birlashgan"
+    } else if mode == "copy" && codec != "mp3" && codec != "m4a" {
+        "qirqilgan"
+    } else {
+        "siqilgan"
+    };
+    ffc::suggest_named(Path::new(&path), suffix, ext)
         .to_string_lossy()
-        .into_owned())
+        .into_owned()
 }
 
-/// Siqishni boshlaydi. Darhol `jobId` qaytaradi, natija hodisalar orqali keladi.
-#[tauri::command]
-async fn start_job(
-    app: AppHandle,
-    state: State<'_, Arc<AppState>>,
-    spec: ffc::Spec,
-) -> Result<u64, String> {
-    let ffmpeg = require_tool(&app, "ffmpeg")?;
-    let ffprobe = require_tool(&app, "ffprobe")?;
-
-    local_path(&spec.output)?;
-    let info = ffc::probe(&ffprobe, local_path(&spec.input)?)?;
+/// Ishni alohida oqimda bajaradi, jarayon va natija hodisalar orqali UI'ga boradi.
+/// Darhol `jobId` qaytaradi.
+fn spawn_job<F>(app: AppHandle, state: Arc<AppState>, work: F) -> u64
+where
+    F: FnOnce(&AtomicBool, &mut dyn FnMut(ffc::Progress)) -> Result<Vec<PathBuf>, ffc::RunError>
+        + Send
+        + 'static,
+{
     let id = state.next_id.fetch_add(1, Ordering::SeqCst) + 1;
-    let passlog = std::env::temp_dir().join(format!("vs-pass-{}-{}", std::process::id(), id));
-    let hw = if spec.hw && spec.mode != "size" {
-        hw_encoder(&app, &state, &spec.codec)
-    } else {
-        None
-    };
-    let plan = ffc::build_plan(&spec, &info, &passlog, hw.as_ref().map(|h| h.name.as_str()))?;
-    let ffmpeg = hw.map_or(ffmpeg, |h| h.ffmpeg);
-
     let flag = Arc::new(AtomicBool::new(false));
     if let Ok(mut flags) = state.cancel_flags.lock() {
         flags.insert(id, Arc::clone(&flag));
     }
 
-    let app_handle = app.clone();
-    let shared = Arc::clone(&state);
-    let output = plan.output.clone();
-
     std::thread::spawn(move || {
         let mut last_emit = Instant::now() - Duration::from_secs(1);
-
-        let result = ffc::run(&ffmpeg, &plan, &flag, |p| {
+        let result = work(&flag, &mut |p| {
             if last_emit.elapsed() >= Duration::from_millis(120) {
                 last_emit = Instant::now();
-                let _ = app_handle.emit(
+                let _ = app.emit(
                     "job-progress",
                     json!({
                         "id": id,
@@ -216,32 +205,97 @@ async fn start_job(
             }
         });
 
+        // Avval ro'yxatdan chiqariladi: ilova yopilayotganda `stop_jobs` shuni kutadi.
+        if let Ok(mut flags) = state.cancel_flags.lock() {
+            flags.remove(&id);
+        }
+
         match result {
-            Ok(()) => {
-                let size = std::fs::metadata(&output).map(|m| m.len()).unwrap_or(0);
-                let _ = app_handle.emit(
+            Ok(outputs) => {
+                let size: u64 = outputs
+                    .iter()
+                    .filter_map(|p| std::fs::metadata(p).ok())
+                    .map(|m| m.len())
+                    .sum();
+                let first = outputs.first().map(|p| p.to_string_lossy().into_owned());
+                let _ = app.emit(
                     "job-done",
-                    json!({
-                        "id": id,
-                        "output": output.to_string_lossy(),
-                        "size": size,
-                    }),
+                    json!({ "id": id, "output": first, "size": size, "parts": outputs.len() }),
                 );
             }
             Err(ffc::RunError::Cancelled) => {
-                let _ = app_handle.emit("job-cancelled", json!({ "id": id }));
+                let _ = app.emit("job-cancelled", json!({ "id": id }));
             }
             Err(ffc::RunError::Failed(message)) => {
-                let _ = app_handle.emit("job-error", json!({ "id": id, "message": message }));
+                let _ = app.emit("job-error", json!({ "id": id, "message": message }));
             }
-        }
-
-        if let Ok(mut flags) = shared.cancel_flags.lock() {
-            flags.remove(&id);
         }
     });
 
-    Ok(id)
+    id
+}
+
+/// Ilova yopilayotganda: ffmpeg fonda ishlab qolmasin, chala fayl qolmasin.
+fn stop_jobs(state: &AppState) {
+    if let Ok(flags) = state.cancel_flags.lock() {
+        for flag in flags.values() {
+            flag.store(true, Ordering::SeqCst);
+        }
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline && state.cancel_flags.lock().is_ok_and(|f| !f.is_empty()) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Bitta video ustidagi ish: siqish yoki qayta siqmasdan qirqish (+ bo'laklash).
+#[tauri::command]
+async fn start_job(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    mut spec: ffc::Spec,
+) -> Result<u64, String> {
+    let ffmpeg = require_tool(&app, "ffmpeg")?;
+    let ffprobe = require_tool(&app, "ffprobe")?;
+
+    local_path(&spec.output)?;
+    let info = ffc::probe(&ffprobe, local_path(&spec.input)?)?;
+    ffc::snap_start(&ffprobe, &mut spec, &info)?;
+    let passlog = std::env::temp_dir().join(format!(
+        "vs-pass-{}-{}",
+        std::process::id(),
+        state.next_id.load(Ordering::SeqCst)
+    ));
+    let hw = if spec.hw && spec.mode == "crf" {
+        hw_encoder(&app, &state, &spec.codec)
+    } else {
+        None
+    };
+    let plan = ffc::build_plan(&spec, &info, &passlog, hw.as_ref().map(|h| h.name.as_str()))?;
+    let ffmpeg = hw.map_or(ffmpeg, |h| h.ffmpeg);
+
+    Ok(spawn_job(app, Arc::clone(&state), move |cancel, progress| {
+        ffc::run_job(&ffmpeg, &ffprobe, &spec, &plan, cancel, progress)
+    }))
+}
+
+/// Navbatdagi videolarni berilgan tartibda bitta faylga ulaydi.
+#[tauri::command]
+async fn start_join(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    specs: Vec<ffc::Spec>,
+    output: String,
+) -> Result<u64, String> {
+    let ffmpeg = require_tool(&app, "ffmpeg")?;
+    let ffprobe = require_tool(&app, "ffprobe")?;
+    local_path(&output)?;
+    for spec in &specs {
+        local_path(&spec.input)?;
+    }
+    Ok(spawn_job(app, Arc::clone(&state), move |cancel, progress| {
+        ffc::join(&ffmpeg, &ffprobe, &specs, Path::new(&output), cancel, progress)
+    }))
 }
 
 /// Jarayonni bekor qiladi.
@@ -330,10 +384,16 @@ fn main() {
             probe_video,
             suggest_output,
             start_job,
+            start_join,
             cancel_job,
             check_update,
             install_update
         ])
-        .run(tauri::generate_context!())
-        .expect("VideoShrink ishga tushmadi");
+        .build(tauri::generate_context!())
+        .expect("VideoShrink ishga tushmadi")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                stop_jobs(&app.state::<Arc<AppState>>());
+            }
+        });
 }

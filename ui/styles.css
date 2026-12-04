@@ -209,6 +209,21 @@ button { font-family: inherit; }
 /* ---------------------------------------------------------------- queue */
 .queue-panel { padding-bottom: 4px; }
 
+.join-btn {
+  flex: none;
+  margin: 6px 12px 8px;
+  padding: 8px;
+  border-radius: 10px;
+  border: 1px solid rgba(129, 140, 248, 0.5);
+  background: rgba(129, 140, 248, 0.16);
+  color: #e0e5ff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.join-btn:hover { background: rgba(129, 140, 248, 0.26); }
+.join-btn:disabled { opacity: 0.45; cursor: default; }
+
 .dropzone {
   margin: 12px 12px 6px;
   padding: 16px 12px;
@@ -379,6 +394,8 @@ button { font-family: inherit; }
   transition: opacity 0.15s, background 0.15s, color 0.15s;
 }
 .queue-item:hover .remove-item { opacity: 1; }
+.item-actions { display: flex; flex-direction: column; gap: 2px; }
+.remove-item:focus-visible { opacity: 1; }
 .remove-item:hover { background: rgba(248, 113, 113, 0.14); color: #fca5a5; }
 
 /* ---------------------------------------------------------------- stage */

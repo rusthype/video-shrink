@@ -2,6 +2,7 @@
 name = "ffmpeg-core"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
 description = "VideoShrink core: ffmpeg probing, plan building and execution"
 
 [lib]

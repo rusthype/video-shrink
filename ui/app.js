@@ -28,7 +28,11 @@ const DEFAULTS = {
   rotate: "0",
   speed: "1",
   hw: "off",
+  splitMb: "0",
 };
+
+/* MP4 qabul qiladigan video oqimlari (core'dagi `copy_ext` bilan bir xil). */
+const MP4_VIDEO = ["h264", "hevc", "mpeg4", "av1", "mpeg2video"];
 
 /* Yangi qo'shilgan videolarga ko'chadigan sozlamalar. crop/rotate/speed har bir
    videoning o'ziga xos tahriri, shuning uchun eslab qolinmaydi. */
@@ -113,6 +117,30 @@ function isAudioOnly(codec) {
   return codec === "mp3" || codec === "m4a";
 }
 
+/* "Nusxa" rejimi: qayta siqmasdan qirqish. Faqat ovoz ajratishda bunday rejim yo'q. */
+function isCopy(s) {
+  return s.mode === "copy" && !isAudioOnly(s.codec);
+}
+
+function speedOf(s) {
+  return isCopy(s) ? 1 : Number(s.speed || 1);
+}
+
+function outExt(item) {
+  if (!isCopy(item.settings)) return extFor(item.settings.codec);
+  return item.probe && MP4_VIDEO.includes(item.probe.vcodec) ? "mp4" : "mkv";
+}
+
+function suggestOutput(item, joined = false) {
+  return invoke("suggest_output", {
+    path: item.path,
+    codec: joined ? "h264" : item.settings.codec,
+    mode: joined ? "copy" : item.settings.mode,
+    vcodec: item.probe ? item.probe.vcodec : "",
+    joined,
+  });
+}
+
 function durationOf(item) {
   return item && item.probe ? item.probe.duration : 0;
 }
@@ -150,8 +178,8 @@ function initialSettings() {
 }
 
 function rememberSettings(settings) {
-  // Bir marta ovoz ajratish keyingi videolarni ham "faqat ovoz" qilib qo'ymasin.
-  if (isAudioOnly(settings.codec)) return;
+  // Bir marta ovoz ajratish yoki nusxalash keyingi videolarga ko'chib qolmasin.
+  if (isAudioOnly(settings.codec) || isCopy(settings)) return;
   saveJson(LAST_KEY, cleanSettings(settings, REMEMBERED));
 }
 
@@ -197,7 +225,10 @@ async function pickFiles() {
 }
 
 async function addPaths(paths) {
-  const fresh = paths.filter((p) => isVideoPath(p) && !state.items.some((i) => i.path === p));
+  const fresh = paths
+    .filter((p) => isVideoPath(p) && !state.items.some((i) => i.path === p))
+    // kamera bo'laklari nomidagi vaqt bo'yicha tartiblansin (birlashtirish navbat tartibida)
+    .sort((a, b) => String(a).localeCompare(String(b), undefined, { numeric: true }));
   if (!fresh.length) return;
 
   for (const path of fresh) {
@@ -232,7 +263,7 @@ async function loadItem(item) {
     item.start = 0;
     item.end = probe.duration;
     item.status = "ready";
-    item.output = await invoke("suggest_output", { path: item.path, codec: item.settings.codec });
+    item.output = await suggestOutput(item);
     renderAll();
     if (state.selectedId === item.id) selectItem(item.id);
     queueThumb(item, Math.min(1, probe.duration * 0.25));
@@ -293,8 +324,12 @@ function renderQueue() {
   $("queueCount").textContent = String(items.length);
   $("queueEmpty").style.display = items.length ? "none" : "flex";
 
+  const joinBtn = $("joinBtn");
+  joinBtn.hidden = items.filter((item) => item.probe).length < 2;
+  joinBtn.disabled = state.running;
+
   list.innerHTML = items
-    .map((item) => {
+    .map((item, index) => {
       const isSelected = item.id === state.selectedId;
       const size = item.probe ? fmtBytes(item.probe.size) : "";
       const dur = item.probe ? fmtTime(item.probe.duration) : "";
@@ -302,7 +337,9 @@ function renderQueue() {
         loading: t("o'qilmoqda…"),
         ready: size,
         running: `${Math.round(item.progress)}%`,
-        done: t("tayyor · {size}", { size: fmtBytes(item.outSize) }),
+        done: item.parts > 1
+          ? t("tayyor · {count} qism · {size}", { count: item.parts, size: fmtBytes(item.outSize) })
+          : t("tayyor · {size}", { size: fmtBytes(item.outSize) }),
         error: t("xato"),
         cancelled: t("bekor qilindi"),
       }[item.status] || size;
@@ -326,7 +363,10 @@ function renderQueue() {
             </div>
             ${mini}
           </div>
-          <button class="remove-item" data-remove="${item.id}" title="${t("Olib tashlash")}">×</button>
+          <div class="item-actions">
+            <button class="remove-item" data-remove="${item.id}" title="${t("Olib tashlash")}">×</button>
+            ${index > 0 ? `<button class="remove-item" data-up="${item.id}" title="${t("Yuqoriga surish")}">↑</button>` : ""}
+          </div>
         </li>`;
     })
     .join("");
@@ -342,8 +382,11 @@ function renderFooter() {
     estValue.textContent = "—";
     estSub.textContent = item && item.status === "loading" ? t("video o'qilmoqda…") : t("video tanlanmagan");
   } else {
-    estValue.textContent = bytes ? `≈ ${fmtBytes(bytes)}` : "—";
     const s = item.settings;
+    const limit = isAudioOnly(s.codec) ? 0 : Number(s.splitMb) * 1024 * 1024;
+    const count = limit && bytes ? Math.ceil(bytes / (limit * 0.97)) : 1;
+    const many = count > 1 ? ` · ${t("{count} qism", { count })}` : "";
+    estValue.textContent = bytes ? `≈ ${fmtBytes(bytes)}${many}` : "—";
     const parts = [];
     if (s.mode === "size") parts.push(t("maqsad {mb} MB", { mb: s.targetMb }));
     else parts.push(`CRF ${s.crf}`);
@@ -355,6 +398,11 @@ function renderFooter() {
     if (usesHw(s)) parts.push("GPU");
     if (isAudioOnly(s.codec)) parts.splice(0, parts.length, t("faqat ovoz · {codec} {kbps}k", { codec: s.codec.toUpperCase(), kbps: audioKbpsOf(s) }));
     if (s.speed !== "1") parts.push(`${s.speed}×`);
+    if (isCopy(s)) {
+      parts.splice(0, parts.length, t("nusxa (sifat o'zgarmaydi)"));
+      if (s.audio === "none") parts.push(t("ovozsiz"));
+    }
+    if (limit) parts.push(t("bo'laklar {mb} MB", { mb: s.splitMb }));
     estSub.textContent = `${parts.join(" · ")} · ${fmtTime(outputSeconds(item))}`;
   }
 
@@ -377,7 +425,7 @@ function audioKbpsOf(s) {
 
 function outputSeconds(item) {
   const end = item.end || durationOf(item);
-  return Math.max(0, end - (item.start || 0)) / Number(item.settings.speed || 1);
+  return Math.max(0, end - (item.start || 0)) / speedOf(item.settings);
 }
 
 function usesHw(s) {
@@ -389,6 +437,7 @@ function estimateBytes(item) {
   if (!p) return null;
   const s = item.settings;
   const dur = Math.max(0.2, outputSeconds(item));
+  if (isCopy(s)) return (p.size * dur) / Math.max(dur, p.duration);
   let audioKbps = audioKbpsOf(s);
   // AAC past diskretizatsiyada so'ralgan bitrate'ni bera olmaydi (8 kHz mono: ko'pi bilan 48k)
   if (s.codec !== "mp3" && s.codec !== "vp9" && p.sampleRate && p.channels) {
@@ -452,7 +501,8 @@ function syncSettingsUI() {
     setActive("fpsSeg", "");
     setActive("codecSeg", "");
     setActive("audioSeg", "");
-    for (const id of ["presetSeg", "cropSeg", "rotateSeg", "speedSeg", "hwSeg"]) setActive(id, "");
+    for (const id of ["presetSeg", "cropSeg", "rotateSeg", "speedSeg", "hwSeg", "splitSeg"]) setActive(id, "");
+    $("modeHint").hidden = true;
     $("hwHint").textContent = "";
     renderCustomPresets();
     return;
@@ -468,9 +518,15 @@ function syncSettingsUI() {
   setActive("cropSeg", s.crop);
   setActive("rotateSeg", s.rotate);
   setActive("speedSeg", s.speed);
+  setActive("splitSeg", s.splitMb);
 
   const audioOnly = isAudioOnly(s.codec);
-  for (const field of document.querySelectorAll(".video-only")) field.hidden = audioOnly;
+  const copy = isCopy(s);
+  for (const field of document.querySelectorAll(".video-only, .encode-only")) {
+    field.hidden = (audioOnly && field.classList.contains("video-only"))
+      || (copy && field.classList.contains("encode-only"));
+  }
+  $("modeHint").hidden = !copy;
   $("crfField").hidden = audioOnly || s.mode !== "crf";
   $("sizeField").hidden = audioOnly || s.mode !== "size";
   $("audioSeg").querySelector('[data-value="none"]').disabled = disabled || audioOnly;
@@ -488,8 +544,8 @@ function syncSettingsUI() {
 
   for (const btn of $("presetSeg").querySelectorAll("button")) btn.disabled = disabled || usesHw(s);
 
-  video.defaultPlaybackRate = Number(s.speed);
-  video.playbackRate = Number(s.speed);
+  video.defaultPlaybackRate = speedOf(s);
+  video.playbackRate = speedOf(s);
   $("crfRange").value = String(s.crf);
   $("crfVal").textContent = String(s.crf);
   $("sizeInput").value = String(s.targetMb);
@@ -560,10 +616,8 @@ function setSetting(key, value) {
   state.activePreset = null;
   reopenDone(item);
 
-  if (key === "codec") {
-    if (isAudioOnly(value) && item.settings.audio === "none") item.settings.audio = "192";
-    syncOutput(item);
-  }
+  if (key === "codec" && isAudioOnly(value) && item.settings.audio === "none") item.settings.audio = "192";
+  if (key === "codec" || key === "mode") syncOutput(item);
   if (key === "mode" && value === "size") {
     item.settings.targetMb = clampNumber(item.settings.targetMb);
   }
@@ -588,7 +642,7 @@ function reopenDone(item) {
 
 /* Qo'lda tanlangan nom faqat kengaytmasi formatga mos bo'lsa saqlanadi. */
 async function syncOutput(item) {
-  const ext = `.${extFor(item.settings.codec)}`;
+  const ext = `.${outExt(item)}`;
   if (item.customOutput && item.output.toLowerCase().endsWith(ext)) return;
   item.customOutput = false;
   await refreshOutput(item);
@@ -596,10 +650,7 @@ async function syncOutput(item) {
 
 async function refreshOutput(item) {
   try {
-    item.output = await invoke("suggest_output", {
-      path: item.path,
-      codec: item.settings.codec,
-    });
+    item.output = await suggestOutput(item);
     renderFooter();
   } catch (_) {
     /* e'tiborsiz */
@@ -848,7 +899,7 @@ async function playFrames() {
   while (frames.playing && run === frames.run) {
     await new Promise((resolve) => setTimeout(resolve, 250));
     const now = performance.now();
-    const next = frames.time + ((now - last) / 1000) * Number(item.settings.speed || 1);
+    const next = frames.time + ((now - last) / 1000) * speedOf(item.settings);
     last = now;
     if (!frames.playing || run !== frames.run) break;
     if (next >= end - 0.5) frames.playing = false;
@@ -907,6 +958,7 @@ function setRunningUI(running) {
 }
 
 function updateProgress(percent, speed) {
+  if (!(speed > 0)) $("progressSpeed").textContent = "";
   $("progressFill").style.width = `${clamp(percent, 0, 100)}%`;
   $("progressPercent").textContent = `${Math.round(percent)}%`;
   if (speed > 0) {
@@ -945,6 +997,63 @@ function pausePreview() {
   updatePlayButton();
 }
 
+function specOf(item, output, settings = item.settings) {
+  return {
+    input: item.path,
+    output,
+    start: item.start,
+    end: item.end,
+    mode: isCopy(settings) ? "copy" : settings.mode === "size" ? "size" : "crf",
+    crf: settings.crf,
+    targetMb: settings.targetMb,
+    preset: settings.preset,
+    resolution: settings.resolution,
+    fps: settings.fps,
+    codec: settings.codec,
+    audio: settings.audio,
+    crop: settings.crop,
+    rotate: Number(settings.rotate),
+    speed: speedOf(settings),
+    hw: usesHw(settings),
+    splitMb: Number(settings.splitMb),
+    totalDuration: durationOf(item),
+  };
+}
+
+/* Navbatdagi videolarni (har birining kesish oralig'i bilan) bitta faylga ulaydi.
+   Ovoz va bo'laklash sozlamasi tanlangan videonikidan olinadi. */
+async function joinAll() {
+  const items = state.items.filter((item) => item.probe);
+  if (state.running || items.length < 2) return;
+  const chosen = (selectedItem() && selectedItem().probe ? selectedItem() : items[0]).settings;
+
+  state.running = true;
+  state.cancelRequested = false;
+  setRunningUI(true);
+  renderQueue();
+  pausePreview();
+  $("startLabel").textContent = t("Birlashtirilmoqda…");
+  $("progressLabel").textContent = t("Birlashtirilmoqda…");
+
+  try {
+    const output = await suggestOutput(items[0], true);
+    const settings = { ...chosen, mode: "copy", codec: "h264" };
+    const specs = items.map((item) => specOf(item, output, settings));
+    const jobId = await invoke("start_join", { specs, output });
+    // navbatda yo'q "ish": hodisalar oddiy video bilan bir xil yo'ldan keladi
+    const job = { id: -1, name: output.split(/[\\/]/).pop(), probe: null, status: "running", progress: 0 };
+    state.currentJobId = jobId;
+    await new Promise((resolve) => pendingJobs.set(jobId, { item: job, resolve }));
+  } catch (error) {
+    toast(tError(error), "error");
+  }
+
+  state.running = false;
+  state.currentJobId = null;
+  setRunningUI(false);
+  renderAll();
+}
+
 function runItem(item) {
   return new Promise(async (resolve) => {
     pausePreview();
@@ -953,6 +1062,7 @@ function runItem(item) {
     item.error = null;
     renderAll();
     selectItem(item.id);
+    $("progressLabel").textContent = isCopy(item.settings) ? t("Nusxalanmoqda…") : t("Siqilmoqda…");
 
     // Nom fayl qo'shilganda olingan: o'shandan beri band bo'lgan bo'lishi mumkin (a.mov + a.mp4).
     const taken = state.items.some((other) => other !== item && other.status === "done"
@@ -960,7 +1070,7 @@ function runItem(item) {
     if (!item.output || !item.customOutput || taken) {
       item.customOutput = false;
       try {
-        item.output = await invoke("suggest_output", { path: item.path, codec: item.settings.codec });
+        item.output = await suggestOutput(item);
       } catch (error) {
         item.status = "error";
         item.error = String(error);
@@ -969,25 +1079,7 @@ function runItem(item) {
       }
     }
 
-    const spec = {
-      input: item.path,
-      output: item.output,
-      start: item.start,
-      end: item.end,
-      mode: item.settings.mode,
-      crf: item.settings.crf,
-      targetMb: item.settings.targetMb,
-      preset: item.settings.preset,
-      resolution: item.settings.resolution,
-      fps: item.settings.fps,
-      codec: item.settings.codec,
-      audio: item.settings.audio,
-      crop: item.settings.crop,
-      rotate: Number(item.settings.rotate),
-      speed: Number(item.settings.speed),
-      hw: usesHw(item.settings),
-      totalDuration: durationOf(item),
-    };
+    const spec = specOf(item, item.output);
 
     try {
       const jobId = await invoke("start_job", { spec });
@@ -1029,15 +1121,18 @@ async function listenEvents() {
   });
 
   await TAURI.event.listen("job-done", (event) => {
-    const { id, output, size } = event.payload;
+    const { id, output, size, parts } = event.payload;
     const job = pendingJobs.get(id);
     if (!job) return;
     job.item.status = "done";
     job.item.progress = 100;
     job.item.output = output;
     job.item.outSize = size;
+    job.item.parts = parts;
     pendingJobs.delete(id);
-    if (job.item.probe && size > job.item.probe.size) {
+    if (parts > 1) {
+      toast(t("{name} tayyor — {count} qism, {size}", { name: job.item.name, count: parts, size: fmtBytes(size) }));
+    } else if (job.item.probe && !isCopy(job.item.settings) && size > job.item.probe.size) {
       toast(t("{name}: natija asldan katta ({size}). CRF'ni oshiring yoki CPU'ni tanlang.", { name: job.item.name, size: fmtBytes(size) }), "error");
     } else {
       toast(t("{name} tayyor — {size}", { name: job.item.name, size: fmtBytes(size) }));
@@ -1133,6 +1228,7 @@ function bindEvents() {
   $("dropZone").addEventListener("dblclick", pickFiles);
 
   $("startBtn").addEventListener("click", startAll);
+  $("joinBtn").addEventListener("click", joinAll);
   $("cancelBtn").addEventListener("click", cancelCurrent);
 
   $("checkUpdateBtn").addEventListener("click", () => checkUpdates(true));
@@ -1191,6 +1287,13 @@ function bindEvents() {
       renderAll();
       return;
     }
+    const upBtn = event.target.closest("[data-up]");
+    if (upBtn) {
+      const index = state.items.findIndex((item) => item.id === Number(upBtn.dataset.up));
+      if (index > 0) [state.items[index - 1], state.items[index]] = [state.items[index], state.items[index - 1]];
+      renderQueue();
+      return;
+    }
     const row = event.target.closest(".queue-item");
     if (row) selectItem(Number(row.dataset.id));
   });
@@ -1206,6 +1309,7 @@ function bindEvents() {
     ["rotateSeg", "rotate"],
     ["speedSeg", "speed"],
     ["hwSeg", "hw"],
+    ["splitSeg", "splitMb"],
   ]) {
     $(groupId).addEventListener("click", (event) => {
       const btn = event.target.closest("button");
@@ -1236,7 +1340,7 @@ function bindEvents() {
   $("changeOut").addEventListener("click", async () => {
     const item = selectedItem();
     if (!item) return;
-    const ext = extFor(item.settings.codec);
+    const ext = outExt(item);
     try {
       const result = await invoke("plugin:dialog|save", {
         options: {
@@ -1340,7 +1444,7 @@ function changeLanguage(next) {
   renderFfmpegStatus();
   renderUpdateBar();
   $("startLabel").textContent = state.running ? t("Siqilmoqda…") : t("Siqishni boshlash");
-  $("progressLabel").textContent = t("Siqilmoqda…");
+  if (!state.running) $("progressLabel").textContent = t("Siqilmoqda…");
 }
 
 function setupAppSettings() {

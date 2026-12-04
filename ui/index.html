@@ -69,6 +69,7 @@
         </div>
 
         <ul class="queue-list" id="queueList"></ul>
+        <button class="join-btn" id="joinBtn" type="button" hidden title="Navbat tartibida, qayta siqmasdan bitta faylga">Birlashtirish</button>
         <div class="queue-empty" id="queueEmpty">
           <span>Navbat bo'sh</span>
           <small>mp4, mov, mkv, webm, avi…</small>
@@ -156,7 +157,9 @@
             <div class="seg" id="modeSeg">
               <button data-value="crf">Sifat (CRF)</button>
               <button data-value="size">Maqsad hajm</button>
+              <button data-value="copy" title="Qayta siqmasdan qirqish">Nusxa</button>
             </div>
+            <div class="hint" id="modeHint" hidden>Qayta siqilmaydi: sifat o'zgarmaydi va juda tez. Boshlanish oldingi kalit kadrga suriladi.</div>
           </div>
 
           <div class="field" id="crfField">
@@ -174,7 +177,7 @@
             <div class="hint">Telegram limiti — 50 MB</div>
           </div>
 
-          <div class="field video-only">
+          <div class="field video-only encode-only">
             <label>Ruxsat</label>
             <div class="seg compact" id="resSeg">
               <button data-value="original">Asl</button>
@@ -185,7 +188,7 @@
             </div>
           </div>
 
-          <div class="field video-only">
+          <div class="field video-only encode-only">
             <label>FPS</label>
             <div class="seg compact" id="fpsSeg">
               <button data-value="original">Asl</button>
@@ -197,7 +200,7 @@
             </div>
           </div>
 
-          <div class="field">
+          <div class="field encode-only">
             <label>Format / kodek</label>
             <div class="seg compact" id="codecSeg">
               <button data-value="h264">H.264</button>
@@ -219,7 +222,7 @@
             </div>
           </div>
 
-          <div class="field video-only">
+          <div class="field video-only encode-only">
             <label>Kadr (markazdan kesish)</label>
             <div class="seg compact" id="cropSeg">
               <button data-value="original">Asl</button>
@@ -230,7 +233,7 @@
             </div>
           </div>
 
-          <div class="field video-only">
+          <div class="field video-only encode-only">
             <label>Aylantirish (soat yo'nalishida)</label>
             <div class="seg compact" id="rotateSeg">
               <button data-value="0">0°</button>
@@ -240,7 +243,7 @@
             </div>
           </div>
 
-          <div class="field">
+          <div class="field encode-only">
             <label>Ijro tezligi</label>
             <div class="seg compact" id="speedSeg">
               <button data-value="0.5">0.5×</button>
@@ -251,7 +254,7 @@
             </div>
           </div>
 
-          <div class="field video-only">
+          <div class="field video-only encode-only">
             <label>Kodlovchi</label>
             <div class="seg compact" id="hwSeg">
               <button data-value="off">CPU (sifatli)</button>
@@ -260,13 +263,23 @@
             <div class="hint" id="hwHint"></div>
           </div>
 
-          <div class="field video-only">
+          <div class="field video-only encode-only">
             <label>Kodlash tezligi</label>
             <div class="seg compact" id="presetSeg">
               <button data-value="fast">Tez</button>
               <button data-value="medium">Balans</button>
               <button data-value="slow">Sekin</button>
             </div>
+          </div>
+
+          <div class="field video-only">
+            <label>Bo'laklarga bo'lish</label>
+            <div class="seg compact" id="splitSeg">
+              <button data-value="0">Yo'q</button>
+              <button data-value="49">49 MB</button>
+              <button data-value="2000">2000 MB</button>
+            </div>
+            <div class="hint">Telegram: bot orqali 50 MB, oddiy yuborishda 2000 MB</div>
           </div>
 
           <div class="field output-field">

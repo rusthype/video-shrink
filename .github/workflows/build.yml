@@ -67,6 +67,7 @@ jobs:
       - name: Testlar
         run: |
           npm test
+          npm run prepare:ffmpeg
           cargo test -p ffmpeg-core
 
       # Updater fayllari keyin, release job'ida imzolanadi.

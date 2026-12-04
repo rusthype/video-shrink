@@ -12,6 +12,11 @@ The interface is available in Uzbek and Russian (the screenshot shows Uzbek).
 
 - **Input**: drag & drop or file picker, multiple files in a queue
 - **Trim**: mark the start and end on the timeline
+- **Lossless cut** ("copy" mode): cuts the marked range without re-encoding, in seconds and with
+  no quality loss; the start moves back to the previous keyframe
+- **Join**: concatenates the queued videos (for example, a camera recording saved in pieces)
+  into one file without re-encoding; they must share codec, frame size and audio format
+- **Split into parts**: keeps every part under 49 MB or 2000 MB (Telegram limits)
 - **Preview for any format**: files the web view cannot play (camera exports such as
   MPEG-PS, and videos on Linux) are previewed as frames taken by ffmpeg, without sound
 - **Quality**: CRF 18–32 (manual) or a **target size** (for example, 49 MB for Telegram) using 2-pass encoding
@@ -73,6 +78,7 @@ To run it by hand: `npm run prepare:ffmpeg`.
 
 ```bash
 npm test                    # translation completeness
+npm run prepare:ffmpeg      # needed by the tests that run real ffmpeg
 cargo test -p ffmpeg-core   # core
 ```
 
@@ -81,6 +87,7 @@ The core also works from the command line (no GUI, useful for automation):
 ```bash
 cargo run -p ffmpeg-core --bin vs-cli -- probe video.mp4
 cargo run -p ffmpeg-core --bin vs-cli -- run spec.json
+cargo run -p ffmpeg-core --bin vs-cli -- join out.mp4 a.json b.json
 ```
 
 ## Architecture
@@ -202,12 +209,15 @@ Download the file for your system from the
 
 ## Test status
 
-- macOS (Apple Silicon): encoding, VideoToolbox, crop/rotate/speed, MP3/M4A
+- macOS (Apple Silicon): encoding, VideoToolbox, crop/rotate/speed, MP3/M4A, lossless cut,
+  join and split on a 21-minute camera export
 - Linux (Debian 13, Intel UHD 730): `.deb` build, VAAPI H.264/H.265, compression and
   frame preview in the GUI
 - Windows: CI build and tests only; not yet tried by hand
 
-## License note
+## License
+
+The source code of VideoShrink is released under the [MIT License](LICENSE).
 
 The app includes `ffmpeg` and `ffprobe` binaries (see the table in the ffmpeg section).
 They are distributed under the **GPL v3**. That is no problem for
@@ -224,7 +234,7 @@ library versions are published by each build provider linked above.
 - [ ] Manual testing on Windows
 - [x] Updater endpoint connected to the repository
 - [x] Crop, rotate, speed
-- [ ] Joining videos
+- [x] Joining videos, lossless cut, splitting into parts
 - [x] Audio extraction (mp3/m4a)
 - [ ] Subtitles
 - [x] Hardware acceleration (tested on macOS and Linux VAAPI; Windows GPU not yet tested)

@@ -81,6 +81,26 @@ const RU = {
   "Natija fayli": "Файл результата",
   "Saqlash joyini tanlash": "Выбрать место сохранения",
 
+  // qayta siqmasdan qirqish, bo'laklash, birlashtirish
+  "Nusxa": "Копия",
+  "Qayta siqmasdan qirqish": "Обрезка без перекодирования",
+  "Qayta siqilmaydi: sifat o'zgarmaydi va juda tez. Boshlanish oldingi kalit kadrga suriladi.":
+    "Без перекодирования: качество не меняется и очень быстро. Начало сдвигается к предыдущему ключевому кадру.",
+  "Bo'laklarga bo'lish": "Разделить на части",
+  "Yo'q": "Нет",
+  "Telegram: bot orqali 50 MB, oddiy yuborishda 2000 MB": "Telegram: через бота 50 MB, обычная отправка 2000 MB",
+  "Birlashtirish": "Объединить",
+  "Navbat tartibida, qayta siqmasdan bitta faylga": "В порядке очереди, без перекодирования, в один файл",
+  "Yuqoriga surish": "Переместить выше",
+  "Birlashtirilmoqda…": "Объединение…",
+  "Nusxalanmoqda…": "Копирование…",
+  "nusxa (sifat o'zgarmaydi)": "копия (качество не меняется)",
+  "ovozsiz": "без звука",
+  "bo'laklar {mb} MB": "части по {mb} MB",
+  "{count} qism": "частей: {count}",
+  "tayyor · {count} qism · {size}": "готово · частей: {count} · {size}",
+  "{name} tayyor — {count} qism, {size}": "{name} готов — частей: {count}, {size}",
+
   // pastki panel
   "Taxminiy natija": "Примерный результат",
   "video o'qilmoqda…": "видео читается…",
@@ -141,6 +161,15 @@ const RU_ERRORS = [
   ["Jarayonni kutishda xato", "Ошибка ожидания процесса"],
   ["ffmpeg xatosi (kod", "ошибка ffmpeg (код"],
   ["Yangilanish topilmadi", "Обновление не найдено"],
+  ["Bo'lak hajmi juda kichik: kalit kadrlar oralig'i unga sig'maydi", "Слишком маленький размер части: интервал ключевых кадров в него не помещается"],
+  ["Bo'laklarga bo'lib bo'lmadi (to'liq fayl saqlandi)", "Не удалось разделить на части (полный файл сохранён)"],
+  ["Birlashtirish uchun kamida ikkita video kerak", "Для объединения нужно минимум два видео"],
+  ["Videolar formati har xil", "Форматы видео различаются"],
+  ["video kodeki", "видеокодек"],
+  ["o'lchami", "размер кадра"],
+  ["ovoz formati", "формат звука"],
+  ["Avval hammasini bir xil sozlama bilan siqing.", "Сначала сожмите все с одинаковыми настройками."],
+  ["Fayl nomida yangi qator belgisi bor", "В имени файла есть перевод строки"],
   ["noma'lum xato", "неизвестная ошибка"],
 ];
 

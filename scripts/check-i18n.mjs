@@ -17,7 +17,7 @@ const texts = [...html.matchAll(/>([^<]+)</g), ...html.matchAll(/\s(?:title|plac
   .map((m) => m[1].trim().replace(/\s+/g, " "));
 // tarjima qilinmaydigan nomlar
 const SAME = /^(VideoShrink|Telegram|Reels|YouTube|FPS|CRF|MB|H\.26[45]|VP9|MP3|M4A|O'zbekcha|Русский|npm run dev|mp4, mov, mkv, webm, avi…)$/;
-const visible = texts.filter((s) => /\p{L}{2}/u.test(s) && !SAME.test(s) && !/^[\d.:]+(p|k|×)?$/.test(s));
+const visible = texts.filter((s) => /\p{L}{2}/u.test(s) && !SAME.test(s) && !/^[\d.:]+(p|k|×| MB)?$/.test(s));
 
 const missing = [...new Set([...used, ...visible])].filter((s) => !(s in RU));
 assert.deepStrictEqual(missing, [], "Ruscha tarjimasi yo'q satrlar");
