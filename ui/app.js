@@ -53,6 +53,7 @@ const state = {
   selectedId: null,
   seq: 1,
   running: false,
+  updating: false, // yangilanish o'rnatilayotganda yangi ish boshlanmaydi
   cancelRequested: false,
   currentJobId: null,
   currentDuration: 0,
@@ -326,7 +327,7 @@ function renderQueue() {
 
   const joinBtn = $("joinBtn");
   joinBtn.hidden = items.filter((item) => item.probe).length < 2;
-  joinBtn.disabled = state.running;
+  joinBtn.disabled = state.running || state.updating;
 
   list.innerHTML = items
     .map((item, index) => {
@@ -406,7 +407,7 @@ function renderFooter() {
     estSub.textContent = `${parts.join(" · ")} · ${fmtTime(outputSeconds(item))}`;
   }
 
-  $("startBtn").disabled = state.running || !state.items.some((i) => i.status !== "done" && i.probe);
+  $("startBtn").disabled = state.running || state.updating || !state.items.some((i) => i.status !== "done" && i.probe);
 
   const out = $("outPath");
   if (item && item.output) {
@@ -955,6 +956,7 @@ function setRunningUI(running) {
     $("progressSpeed").textContent = "";
     renderFooter();
   }
+  renderUpdateBar();
 }
 
 function updateProgress(percent, speed) {
@@ -971,7 +973,7 @@ function updateProgress(percent, speed) {
 }
 
 async function startAll() {
-  if (state.running) return;
+  if (state.running || state.updating) return;
   const queue = state.items.filter((item) => item.probe && item.status !== "done");
   if (!queue.length) return;
 
@@ -1024,7 +1026,7 @@ function specOf(item, output, settings = item.settings) {
    Ovoz va bo'laklash sozlamasi tanlangan videonikidan olinadi. */
 async function joinAll() {
   const items = state.items.filter((item) => item.probe);
-  if (state.running || items.length < 2) return;
+  if (state.running || state.updating || items.length < 2) return;
   const chosen = (selectedItem() && selectedItem().probe ? selectedItem() : items[0]).settings;
 
   state.running = true;
@@ -1196,17 +1198,24 @@ async function checkUpdates(manual = false) {
 }
 
 function renderUpdateBar() {
-  if (!updateInfo || $("ubInstall").disabled) return; // yuklanayotganda tegmaymiz
+  // O'rnatish ilovani qayta ishga tushiradi: ish ketayotganda tugma yopiq.
+  $("ubInstall").disabled = state.running || state.updating;
+  if (!updateInfo || state.updating) return; // yuklanayotganda matnga tegmaymiz
   $("ubVersion").textContent = updateInfo.version;
   const notes = (updateInfo.notes || "").trim().split("\n")[0];
-  $("ubNotes").textContent = notes
-    ? notes.slice(0, 120)
-    : t('Yuklab olish uchun "Yangilash" tugmasini bosing');
+  $("ubNotes").textContent = state.running
+    ? t("Joriy ish tugagach yangilash mumkin")
+    : notes
+      ? notes.slice(0, 120)
+      : t('Yuklab olish uchun "Yangilash" tugmasini bosing');
 }
 
 async function installUpdate() {
+  if (state.running || state.updating) return;
   const button = $("ubInstall");
+  state.updating = true;
   button.disabled = true;
+  renderAll();
   button.textContent = t("Yuklanmoqda…");
   $("ubProgress").hidden = false;
   $("ubNotes").textContent = t("Yuklanmoqda…");
@@ -1214,9 +1223,11 @@ async function installUpdate() {
     await invoke("install_update");
   } catch (error) {
     toast(t("Yangilashda xato: {error}", { error: tError(error) }), "error");
-    button.disabled = false;
+    state.updating = false;
     button.textContent = t("Yangilash");
     $("ubProgress").hidden = true;
+    renderUpdateBar();
+    renderAll();
   }
 }
 

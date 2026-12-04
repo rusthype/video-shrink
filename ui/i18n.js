@@ -132,6 +132,7 @@ const RU = {
   "{name}: natija asldan katta ({size}). CRF'ni oshiring yoki CPU'ni tanlang.": "{name}: результат больше оригинала ({size}). Увеличьте CRF или выберите CPU.",
   "Tekshirib bo'lmadi: {error}": "Не удалось проверить: {error}",
   "Yangilashda xato: {error}": "Ошибка обновления: {error}",
+  "Joriy ish tugagach yangilash mumkin": "Обновить можно после завершения текущей задачи",
   "Saqlash joyini tanlashda xato: {error}": "Ошибка выбора места сохранения: {error}",
   "ffmpeg {version} tayyor": "ffmpeg {version} готов",
   "ffmpeg tayyor": "ffmpeg готов",

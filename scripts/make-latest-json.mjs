@@ -37,12 +37,16 @@ for (const name of files) {
   execFileSync(process.execPath, [cli, "signer", "sign", path.join(dir, name)], { stdio: "inherit" });
 }
 
-// updater platformasi -> yuklab olinadigan fayl
+// updater platformasi -> yuklab olinadigan fayl. Plagin avval o'rnatuvchi turli
+// kalitni (`-deb`, `-rpm`, `-msi`) qidiradi, topilmasa umumiysiga o'tadi.
 const UPDATES = {
   "darwin-aarch64": "_darwin-aarch64.app.tar.gz",
   "darwin-x86_64": "_darwin-x86_64.app.tar.gz",
   "linux-x86_64": ".AppImage",
+  "linux-x86_64-deb": ".deb",
+  "linux-x86_64-rpm": ".rpm",
   "windows-x86_64": "-setup.exe",
+  "windows-x86_64-msi": ".msi",
 };
 
 const platforms = {};
